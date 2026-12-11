@@ -2,6 +2,7 @@
   "use strict";
 
   const { titles, genres } = globalThis.KinoCatalog;
+  const { artworkFor } = globalThis.KinoCovers;
   const model = globalThis.KinoModel;
   const { statuses, maxRating } = model;
   const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
@@ -88,9 +89,11 @@
   }
 
   function art(title, classes = "") {
-    const artwork = title.art ? "art-" + title.art : "genre-" + (title.genres[0] || "none");
-    const fallback = title.art ? "" : icon(title.type === "series" ? "tv" : "film", "art-icon");
-    return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + fallback + "</div>";
+    const artwork = artworkFor(title);
+    const caption = artwork.startsWith("art-personal ")
+      ? '<span class="cover-title">' + escapeHtml(title.title) + "</span>"
+      : "";
+    return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + caption + "</div>";
   }
 
   function announce(message) {
@@ -194,7 +197,7 @@
 
   function hero({ title, reason }) {
     const isWide = title.art === "severance";
-    const sceneType = isWide ? "hero-scene hero-scene-wide" : title.art ? "hero-scene hero-scene-poster" : "hero-scene hero-scene-empty";
+    const sceneType = isWide ? "hero-scene hero-scene-wide" : "hero-scene hero-scene-poster";
     const detailsLabel = title.type === "series" ? "О сериале" : "О фильме";
     return '<section class="hero" aria-label="Выбор на вечер">' + art(title, sceneType) +
       '<div class="hero-shade"></div><div class="hero-content"><div class="hero-kicker">' + icon("spark") +

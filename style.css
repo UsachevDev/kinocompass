@@ -332,7 +332,7 @@ img { display: block; max-width: 100%; }
   display: grid;
   place-items: center;
   background-color: #292737;
-  background-image: linear-gradient(150deg, var(--art-top, #393645), var(--art-bottom, #181720) 76%);
+  background-image: linear-gradient(150deg, #393645, #181720 76%);
   background-repeat: no-repeat;
   background-position: center center;
   background-size: cover;
@@ -340,13 +340,6 @@ img { display: block; max-width: 100%; }
 
 .hero-scene { position: absolute; z-index: -2; }
 .hero-scene-wide { inset: 0; background-position: 70% center; }
-.hero-scene-empty {
-  inset: 0;
-  justify-items: end;
-  padding-right: 17%;
-  background-image: radial-gradient(ellipse at 77% 42%, var(--art-top, #3d3b55), transparent 67%);
-}
-.hero-scene-empty .art-icon { width: 23%; max-width: 154px; opacity: .27; }
 
 .hero-scene-poster {
   inset: 50% 0 auto auto;
@@ -545,22 +538,54 @@ img { display: block; max-width: 100%; }
 .art-severance { background-image: url("./assets/severance.jpg"); background-color: #0e2426; }
 .poster-button .art-severance, .detail-art.art-severance { background-position: 73% center; }
 
-.genre-scifi { --art-top: #285763; --art-bottom: #121b2c; }
-.genre-thriller { --art-top: #5d443c; --art-bottom: #251721; }
-.genre-drama { --art-top: #634353; --art-bottom: #241923; }
-.genre-comedy { --art-top: #625544; --art-bottom: #281f22; }
-.genre-mystery { --art-top: #4c4860; --art-bottom: #251d2d; }
-.genre-animation { --art-top: #4b5c59; --art-bottom: #202b39; }
-.genre-fantasy { --art-top: #4f5378; --art-bottom: #1c2033; }
-.genre-romance { --art-top: #613f54; --art-bottom: #2d1928; }
-.genre-adventure { --art-top: #4d5949; --art-bottom: #232927; }
-.genre-crime { --art-top: #4c4a4b; --art-bottom: #211b24; }
-.genre-action { --art-top: #61433c; --art-bottom: #261b24; }
-.genre-horror { --art-top: #543f46; --art-bottom: #241820; }
-.genre-history { --art-top: #5d5145; --art-bottom: #262222; }
-.genre-documentary { --art-top: #3b5653; --art-bottom: #1b272c; }
+.art-col-0, .art-col-1, .art-col-2, .art-col-3 {
+  background-size: 401% 401%;
+  background-position: var(--art-x) var(--art-y);
+}
+.art-sheet-1 { background-image: url("./assets/cover-sheet-1.jpg"); }
+.art-sheet-2 { background-image: url("./assets/cover-sheet-2.jpg"); }
+.art-sheet-3 { background-image: url("./assets/cover-sheet-3.jpg"); }
+.art-sheet-4 { background-image: url("./assets/cover-sheet-4.jpg"); }
+.art-sheet-5 { background-image: url("./assets/cover-sheet-5.jpg"); }
+.art-sheet-6 { background-image: url("./assets/cover-sheet-6.jpg"); }
+.art-col-0 { --art-x: 0%; }
+.art-col-1 { --art-x: calc(100% / 3); }
+.art-col-2 { --art-x: calc(200% / 3); }
+.art-col-3 { --art-x: 100%; }
+.art-row-0 { --art-y: 0%; }
+.art-row-1 { --art-y: calc(100% / 3); }
+.art-row-2 { --art-y: calc(200% / 3); }
+.art-row-3 { --art-y: 100%; }
 
-.art-icon { width: 31%; max-width: 68px; height: auto; opacity: .31; stroke-width: 1; }
+.art-personal {
+  isolation: isolate;
+  container-type: inline-size;
+  align-items: end;
+  justify-items: start;
+  padding: 10%;
+}
+.art-personal:not(.hero-scene) { position: relative; }
+.art-personal::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(0deg, #0d0e18f0, #11142047 72%, transparent);
+  content: "";
+}
+.cover-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: #fff8f1;
+  font-size: clamp(.52rem, 13cqi, 1.65rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+  text-align: left;
+  text-shadow: 0 1px 5px #000b;
+}
 
 .icon-button {
   display: grid;
@@ -906,7 +931,6 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .hero-description { font-size: .92rem; margin-top: 8px; }
   .hero-scene-wide { background-position: 79% 15%; }
   .hero-scene-poster { inset: 0 0 auto auto; width: 82%; transform: translateY(-22%); }
-  .hero-scene-empty { align-items: start; padding: 33px 17% 0 0; }
   .hero-shade, .hero:has(.hero-scene-wide) .hero-shade {
     background: linear-gradient(0deg, #0b1219 10%, #0b1219f3 44%, #0b12192e 94%), linear-gradient(90deg, #0b121966, transparent);
   }
