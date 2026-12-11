@@ -1,0 +1,665 @@
+(() => {
+  "use strict";
+
+  const { titles, genres } = globalThis.KinoCatalog;
+  const model = globalThis.KinoModel;
+  const { statuses } = model;
+  const pages = {
+    discover: "Что посмотреть?",
+    catalog: "Каталог",
+    watchlist: "Хочу посмотреть",
+    watching: "Смотрю",
+    watched: "Просмотрено"
+  };
+  const formats = { all: "Всё", movie: "Фильмы", series: "Сериалы" };
+  const statusIcons = { watchlist: "bookmark", watching: "play", watched: "seen" };
+  const featuredGenres = ["scifi", "thriller", "drama", "comedy", "mystery", "animation"];
+  const quickPicks = [
+    "interstellar", "dark", "the-bear", "spirited-away", "grand-budapest", "past-lives",
+    "knives-out", "chernobyl", "parasite", "arcane", "mad-max", "the-good-place"
+  ];
+
+  const main = document.querySelector("#main");
+  const modal = document.querySelector("#modal");
+  const modalContent = document.querySelector("#modal-content");
+  const searchInput = document.querySelector("#search-input");
+  const importFile = document.querySelector("#import-file");
+
+  let library = model.blank();
+  let view = getRoute() || "discover";
+  let format = "all";
+  let genre = "all";
+  let query = "";
+  let showAll = false;
+  let activeModal = "";
+  let detailId = "";
+  let returnFocus = null;
+  let draftGenres = new Set();
+  let draftStars = new Set();
+  let toastTimer;
+  let searchTimer;
+
+  try {
+    const saved = localStorage.getItem(model.storageKey);
+    if (saved) library = model.validate(JSON.parse(saved));
+  } catch {
+    announce("Сохранённый список недоступен. Можно восстановить его из резервной копии.");
+  }
+
+  function getRoute() {
+    const key = location.hash.slice(1);
+    return Object.hasOwn(pages, key) ? key : "";
+  }
+
+  function allTitles() {
+    return [...titles, ...library.custom];
+  }
+
+  function findTitle(id) {
+    return titles.find((title) => title.id === id) || library.custom.find((title) => title.id === id);
+  }
+
+  function entry(id) {
+    return library.entries[id] ?? model.entryDefaults;
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[character]);
+  }
+
+  function icon(name, classes = "") {
+    return '<svg class="icon ' + classes + '" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+  }
+
+  function plural(amount, one, few, many) {
+    const last = amount % 10;
+    const tail = amount % 100;
+    return amount + " " + (last === 1 && tail !== 11 ? one : last >= 2 && last <= 4 && (tail < 12 || tail > 14) ? few : many);
+  }
+
+  function pronounceTitle(title) {
+    return title.type === "series" ? "Сериал" : "Фильм";
+  }
+
+  function metadata(title, includeFormat = true) {
+    return [includeFormat ? pronounceTitle(title) : "", title.year, genres[title.genres[0]]].filter(Boolean).join(" · ");
+  }
+
+  function art(title, classes = "") {
+    const artwork = title.art ? "art-" + title.art : "genre-" + (title.genres[0] || "none");
+    const fallback = title.art ? "" : icon(title.type === "series" ? "tv" : "film", "art-icon");
+    return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + fallback + "</div>";
+  }
+
+  function announce(message) {
+    const toast = document.querySelector("#toast");
+    clearTimeout(toastTimer);
+    toast.textContent = message;
+    toastTimer = setTimeout(() => { toast.textContent = ""; }, 4200);
+  }
+
+  function persist(message = "") {
+    try {
+      const saved = localStorage.getItem(model.storageKey);
+      if (saved) {
+        try {
+          library = model.merge(library, model.validate(JSON.parse(saved)));
+        } catch {
+          // A new collection can still be saved when the old record is unreadable.
+        }
+      }
+      localStorage.setItem(model.storageKey, JSON.stringify(library));
+      if (message) announce(message);
+    } catch {
+      announce("Браузер не смог сохранить изменения. Их можно выгрузить в разделе «Мои данные».");
+    }
+  }
+
+  function navigate(next, { keepQuery = false, focus = false } = {}) {
+    clearTimeout(searchTimer);
+    if (!keepQuery) {
+      query = "";
+      searchInput.value = "";
+    }
+    if (next !== view || !keepQuery) {
+      genre = "all";
+      format = "all";
+      showAll = false;
+    }
+    view = next;
+    if (getRoute() !== next) history.pushState(null, "", "#" + next);
+    render();
+    window.scrollTo(0, 0);
+    if (focus) main.focus({ preventScroll: true });
+  }
+
+  function formatSwitch() {
+    return '<div class="segments" role="group" aria-label="Формат">' +
+      Object.entries(formats).map(([key, label]) =>
+        '<button type="button" class="segment" data-format="' + key + '" aria-pressed="' + (key === format) + '">' + label + "</button>"
+      ).join("") + "</div>";
+  }
+
+  function genreFilters() {
+    const otherGenres = Object.entries(genres).filter(([key]) => !featuredGenres.includes(key));
+    const selected = otherGenres.some(([key]) => key === genre) ? genre : "";
+    const chips = [["all", "Все жанры"], ...featuredGenres.map((key) => [key, genres[key]])];
+    return '<div class="genre-filters" role="group" aria-label="Жанры">' +
+      chips.map(([key, label]) => '<button type="button" class="chip" data-genre="' + key +
+        '" aria-pressed="' + (key === genre) + '">' + label + "</button>").join("") +
+      '<div class="select-wrap extra-genres"><select id="genre-select" aria-label="Другие жанры">' +
+      '<option value=""' + (!selected ? " selected" : "") + '>Ещё жанры</option>' +
+      otherGenres.map(([key, label]) => '<option value="' + key + '"' + (selected === key ? " selected" : "") + ">" + label + "</option>").join("") +
+      "</select></div></div>";
+  }
+
+  function heading(title, description, controls = "") {
+    return '<div class="page-heading"><div><h1>' + title + "</h1><p>" + description +
+      '</p></div><div class="page-controls">' + controls + "</div></div>";
+  }
+
+  function addButton() {
+    return '<button class="button button-outline" type="button" data-action="custom">' + icon("plus") + "Добавить название</button>";
+  }
+
+  function bookmark(title) {
+    const status = entry(title.id).status;
+    const name = status === "watchlist" ? "Убрать из списка" : status ? statuses[status] : "В список";
+    return '<button class="card-save icon-button" type="button" data-action="bookmark" data-id="' + title.id +
+      '" aria-pressed="' + Boolean(status) + '" aria-label="' + escapeHtml(name + " · " + title.title) +
+      '" title="' + escapeHtml(name) + '">' + icon(status === "watchlist" || !status ? "bookmark" : statusIcons[status]) + "</button>";
+  }
+
+  function card(title, reason = "") {
+    const item = entry(title.id);
+    const progress = title.type === "series" && item.progress
+      ? '<span>' + (title.episodes ? item.progress + " из " + title.episodes + " серий" : plural(item.progress, "серия", "серии", "серий")) + "</span>"
+      : "";
+    return '<article class="card"><div class="card-image"><button class="poster-button" type="button" data-action="detail" data-id="' +
+      title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + bookmark(title) + "</div>" +
+      '<h3 id="name-' + title.id + '"><button class="title-button" type="button" data-action="detail" data-id="' + title.id + '">' +
+      escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + metadata(title) +
+      "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из 5">' + icon("star") + item.rating + "</span>" : "") +
+      '</div>' + (reason || progress ? '<div class="card-note">' + (reason ? escapeHtml(reason) : progress) + "</div>" : "") + "</article>";
+  }
+
+  function grid(items) {
+    return '<div class="card-grid">' + items.map(({ title, reason }) => card(title, reason)).join("") + "</div>";
+  }
+
+  function hero({ title, reason }) {
+    const isWide = title.art === "severance";
+    const sceneType = isWide ? "hero-scene hero-scene-wide" : title.art ? "hero-scene hero-scene-poster" : "hero-scene hero-scene-empty";
+    const detailsLabel = title.type === "series" ? "О сериале" : "О фильме";
+    return '<section class="hero" aria-label="Выбор на вечер">' + art(title, sceneType) +
+      '<div class="hero-shade"></div><div class="hero-content"><div class="hero-kicker">' + icon("spark") +
+      '<span>Выбор на вечер</span></div><h2>' + escapeHtml(title.title) +
+      '</h2><p class="hero-meta">' + metadata(title) + '</p><p class="hero-description">' +
+      escapeHtml(title.summary) + "</p>" + (reason ? '<p class="hero-reason">' + escapeHtml(reason) + "</p>" : "") +
+      '<div class="hero-actions"><button class="button button-primary" type="button" data-action="bookmark" data-id="' + title.id + '">' +
+      icon("plus") + 'В список</button><button class="button button-glass" type="button" data-action="detail" data-id="' +
+      title.id + '">' + detailsLabel + "</button></div></div></section>";
+  }
+
+  function empty(iconName, title, description, controls = "") {
+    return '<div class="empty">' + icon(iconName, "empty-icon") + "<h2>" + title + "</h2><p>" +
+      description + '</p><div class="empty-actions">' + controls + "</div></div>";
+  }
+
+  function matches(title) {
+    return (format === "all" || title.type === format) && (genre === "all" || title.genres.includes(genre));
+  }
+
+  function discover() {
+    const available = titles.filter(matches);
+    const ranked = model.recommendations(available, library);
+    const defaultGenre = genre === "all";
+    const heroPick = defaultGenre ? ranked[0] : null;
+    const picks = heroPick ? ranked.slice(1) : ranked;
+    const signals = library.genres.length || Object.values(library.entries).some((item) => item.rating && item.rating !== 3);
+    const description = signals
+      ? "Подборка по вашим жанрам и оценкам."
+      : "Подборка станет точнее, когда вы отметите любимые фильмы и сериалы.";
+    const browse = '<a class="quiet-link" href="#catalog" data-view="catalog">Весь каталог</a>';
+    let results = empty("compass", "Подборка закончилась", "Выберите другой жанр или загляните в каталог.", browse);
+    if (picks.length) {
+      results = grid(showAll ? picks : picks.slice(0, 12));
+      if (!showAll && picks.length > 12) {
+        results += '<div class="more"><button class="button button-outline" type="button" data-action="more">Показать ещё</button></div>';
+      }
+    }
+    return heading(pages.discover, description, formatSwitch()) + (heroPick ? hero(heroPick) : "") +
+      '<section class="shelf" aria-labelledby="shelf-title"><div class="section-heading"><h2 id="shelf-title">Может понравиться</h2>' +
+      browse + "</div>" + genreFilters() + (heroPick && !picks.length ? "" : results) + "</section>";
+  }
+
+  function catalog() {
+    const found = model.search(allTitles().filter(matches).sort((a, b) => b.priority - a.priority || a.title.localeCompare(b.title, "ru")), query);
+    const description = query.trim()
+      ? "Поиск по названию, оригинальному названию или году."
+      : "Найдите знакомый фильм, оцените его или добавьте в коллекцию.";
+    return heading(pages.catalog, description, addButton()) +
+      '<section class="shelf catalog-shelf" aria-label="Результаты каталога"><div class="catalog-controls">' + genreFilters() + formatSwitch() +
+      '</div><p class="result-count" aria-live="polite">' + plural(found.length, "название", "названия", "названий") + "</p>" +
+      (found.length ? grid(found.map((title) => ({ title }))) : empty("search", "Ничего не нашлось",
+        "Попробуйте другое название, сбросьте фильтры или добавьте фильм вручную.",
+        '<button class="button button-outline" type="button" data-action="clear-search">Сбросить поиск</button>' + addButton())) + "</section>";
+  }
+
+  function collection() {
+    const saved = allTitles().filter((title) => entry(title.id).status === view);
+    saved.sort((a, b) => entry(b.id).updated - entry(a.id).updated);
+    const filtered = saved.filter(matches);
+    const descriptions = {
+      watchlist: "Ваши фильмы и сериалы на будущее.",
+      watching: "Отмечайте просмотренные серии в карточке сериала.",
+      watched: "Оценки отсюда помогают уточнить подборку."
+    };
+    return heading(pages[view], descriptions[view], addButton()) +
+      (saved.length ? '<section class="shelf catalog-shelf" aria-label="Фильмы и сериалы"><div class="catalog-controls">' +
+        formatSwitch() + '</div><p class="result-count">' + plural(filtered.length, "название", "названия", "названий") + "</p>" +
+        (filtered.length ? grid(filtered.map((title) => ({ title }))) : empty("film", "Пока пусто", "В этом формате у вас ещё нет записей.")) + "</section>"
+      : empty(statusIcons[view], "Здесь пока пусто",
+        view === "watchlist" ? "Нажмите «В список» в подборке или добавьте своё название." : "Откройте карточку фильма или сериала и выберите нужный статус.",
+        '<a class="button button-primary" href="#discover" data-view="discover">' + icon("compass") + "Открыть подборку</a>"));
+  }
+
+  function render() {
+    document.title = view === "discover" ? "Кинокомпас" : pages[view] + " · Кинокомпас";
+    document.querySelectorAll(".nav-link").forEach((link) => {
+      if (link.dataset.view === view) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    const counts = Object.values(library.entries).reduce((totals, item) => {
+      if (item.status) totals[item.status] = (totals[item.status] || 0) + 1;
+      return totals;
+    }, {});
+    document.querySelectorAll("[data-count]").forEach((node) => { node.textContent = counts[node.dataset.count] || ""; });
+    main.innerHTML = view === "discover" ? discover() : view === "catalog" ? catalog() : collection();
+  }
+
+  function openModal(kind, contents) {
+    const previouslyOpen = modal.open;
+    const sameKind = previouslyOpen && kind === activeModal;
+    const focusKey = sameKind ? document.activeElement?.dataset.focusKey : "";
+    const scrollPosition = sameKind ? modal.scrollTop : 0;
+    if (!previouslyOpen) returnFocus = document.activeElement;
+    activeModal = kind;
+    modal.dataset.kind = kind;
+    modalContent.innerHTML = '<button class="icon-button modal-close" type="button" data-action="close" aria-label="Закрыть">' +
+      icon("close") + "</button>" + contents;
+    if (!previouslyOpen) modal.showModal();
+    const target = focusKey
+      ? modal.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]:not(:disabled)')
+      : !sameKind && modal.querySelector("#modal-title");
+    if (target) target.focus({ preventScroll: true });
+    modal.scrollTop = scrollPosition;
+  }
+
+  function fillTastePicks() {
+    const searchField = modal.querySelector("#taste-search");
+    const sample = quickPicks.map(findTitle);
+    const candidates = searchField.value.trim() ? model.search(allTitles(), searchField.value) : sample;
+    const container = modal.querySelector("#taste-picks");
+    container.innerHTML = candidates.length ? candidates.slice(0, 9).map((title) => {
+      const current = entry(title.id).rating === 5;
+      const selected = current || draftStars.has(title.id);
+      return '<button class="taste-pick" type="button" data-seed="' + title.id + '" aria-pressed="' + selected + '"' +
+        (current ? ' disabled title="Уже оценено на 5"' : "") + ">" + icon(selected ? "check" : "plus") +
+        '<span>' + escapeHtml(title.title) + '<small>' + [title.year, pronounceTitle(title)].filter(Boolean).join(" · ") +
+        "</small></span></button>";
+    }).join("") : '<p class="field-help">Ничего не нашлось. Попробуйте другое название.</p>';
+    modal.querySelector("#taste-count").textContent = draftStars.size ? "Выбрано " + draftStars.size : "";
+  }
+
+  function openTaste() {
+    draftGenres = new Set(library.genres);
+    draftStars = new Set();
+    openModal("taste", '<div class="modal-body"><div class="dialog-symbol">' + icon("tune") + '</div>' +
+      '<h2 id="modal-title" tabindex="-1">Ваш вкус</h2><p class="modal-lead">Выберите любимые жанры и несколько знакомых названий, которые вам понравились.</p>' +
+      '<fieldset class="taste-genres"><legend>Любимые жанры</legend><div class="taste-chips">' +
+      Object.entries(genres).map(([key, label]) =>
+        '<button class="chip" type="button" data-taste-genre="' + key + '" aria-pressed="' + draftGenres.has(key) + '">' + label + "</button>"
+      ).join("") + '</div></fieldset><fieldset class="taste-titles"><legend>Что вам понравилось</legend>' +
+      '<p class="field-help">У выбранных названий появится оценка 5.</p><label class="dialog-search">' + icon("search") +
+      '<input id="taste-search" type="search" placeholder="Найти по названию" aria-label="Найти любимый фильм или сериал" autocomplete="off"></label>' +
+      '<div id="taste-picks" class="taste-picks"></div></fieldset><div class="dialog-footer">' +
+      '<span id="taste-count" class="field-help" role="status"></span>' +
+      '<button class="button button-primary" type="button" data-action="save-taste">' + icon("check") + "Обновить подборку</button></div></div>");
+    fillTastePicks();
+  }
+
+  function openDetail(id) {
+    const title = findTitle(id);
+    if (!title) return;
+    detailId = id;
+    const item = entry(id);
+    const options = Object.entries(statuses).map(([status, label]) =>
+      '<button class="status-button" type="button" data-status="' + status + '" data-focus-key="' + status +
+      '" aria-pressed="' + (item.status === status) + '">' + icon(statusIcons[status]) + label + "</button>"
+    ).join("");
+    const rating = [1, 2, 3, 4, 5].map((value) =>
+      '<button type="button" class="star-button' + (value <= item.rating ? " is-filled" : "") +
+      '" data-rate="' + value + '" data-focus-key="rate-' + value + '" aria-pressed="' + (value === item.rating) +
+      '" aria-label="' + value + ' из 5">' + icon("star") + "</button>"
+    ).join("");
+    let progress = "";
+    if (title.type === "series" && ["watching", "watched"].includes(item.status)) {
+      progress = '<section class="modal-section"><form id="progress-form" class="progress-row"><div><label for="episode-count">Просмотрено серий</label>' +
+        (title.episodes ? '<p class="field-help">Всего ' + title.episodes + "</p>" : "") +
+        '</div><div class="stepper"><button class="icon-button" type="button" data-progress="-1" data-focus-key="minus" aria-label="Минус одна серия"' +
+        (item.progress === 0 ? " disabled" : "") + ">" + icon("minus") + '</button><input id="episode-count" type="number" min="0" max="' +
+        (title.episodes || 9999) + '" value="' + item.progress + '" data-focus-key="episodes" required>' +
+        '<button class="icon-button" type="button" data-progress="1" data-focus-key="plus" aria-label="Плюс одна серия"' +
+        (item.progress === (title.episodes || 9999) ? " disabled" : "") + ">" + icon("plus") + "</button></div></form></section>";
+    }
+    const reason = model.recommendations([title], library)[0]?.reason;
+    openModal("detail", '<header class="detail-heading">' + art(title, "detail-art") +
+      '<div><p class="detail-format">' + [pronounceTitle(title), title.year].filter(Boolean).join(" · ") +
+      '</p><h2 id="modal-title" tabindex="-1">' + escapeHtml(title.title) + "</h2>" +
+      (title.original ? '<p class="original-title">' + escapeHtml(title.original) + "</p>" : "") + "</div></header>" +
+      '<div class="modal-body detail-body">' +
+      '<div class="tag-list">' + title.genres.map((current) => '<span class="genre-tag">' + genres[current] + "</span>").join("") + "</div>" +
+      (title.summary ? '<p class="detail-summary">' + escapeHtml(title.summary) + "</p>" : "") +
+      (reason ? '<p class="detail-reason">' + icon("spark") + escapeHtml(reason) + "</p>" : "") +
+      '<section class="modal-section"><h3>Статус просмотра</h3><div class="status-choices" role="group" aria-label="Статус просмотра">' +
+      options + "</div></section>" + progress +
+      '<section class="modal-section"><div class="rating-heading"><h3>Ваша оценка</h3>' +
+      (item.rating ? '<button class="text-button" type="button" data-rate="0">Снять оценку</button>' : "") +
+      '</div><div class="stars" role="group" aria-label="Оценка от 1 до 5">' + rating + "</div></section>" +
+      '<div class="detail-footer">' +
+      (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
+      (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
+        icon("hide") + (item.hidden ? "Вернуть в подборку" : "Скрыть из подборки") + "</button>") + "</div></div>");
+  }
+
+  function openCustom() {
+    const type = format === "series" ? "series" : "movie";
+    openModal("custom", '<div class="modal-body"><div class="dialog-symbol">' + icon("film") +
+      '</div><h2 id="modal-title" tabindex="-1">Добавить название</h2><p class="modal-lead">Новый фильм или сериал появится в вашей коллекции.</p>' +
+      '<form id="custom-form" class="custom-form"><label>Название<input name="title" maxlength="120" required></label>' +
+      '<div class="form-pair"><label>Формат<div class="select-wrap"><select name="type"><option value="movie">Фильм</option>' +
+      '<option value="series"' + (type === "series" ? " selected" : "") + '>Сериал</option></select></div></label>' +
+      '<label>Год<input name="year" type="number" min="1870" max="2100" placeholder="Например, 2024"></label></div>' +
+      '<div class="form-pair"><label>Жанр<div class="select-wrap"><select name="genre"><option value="">Не выбран</option>' +
+      Object.entries(genres).map(([key, name]) => '<option value="' + key + '">' + name + "</option>").join("") +
+      '</select></div></label><label>Статус<div class="select-wrap"><select name="status">' +
+      Object.entries(statuses).map(([key, name]) => '<option value="' + key + '"' + (key === view ? " selected" : "") + ">" + name + "</option>").join("") +
+      '</select></div></label></div><p class="field-error" id="custom-error" role="status"></p>' +
+      '<div class="dialog-footer"><button class="button button-primary" type="submit">' + icon("plus") + "Добавить в коллекцию</button></div></form></div>");
+    modal.querySelector('[name="title"]').focus();
+  }
+
+  function openSettings() {
+    const hidden = titles.filter((title) => entry(title.id).hidden);
+    openModal("settings", '<div class="modal-body"><div class="dialog-symbol">' + icon("lock") +
+      '</div><h2 id="modal-title" tabindex="-1">Мои данные</h2><p class="modal-lead">Коллекция и оценки хранятся в этом браузере. Резервную копию можно перенести на другое устройство.</p>' +
+      '<div class="settings-buttons"><button class="button button-outline" type="button" data-action="export">' + icon("download") +
+      'Скачать JSON</button><button class="button button-outline" type="button" data-action="import">' + icon("upload") +
+      'Загрузить JSON</button></div>' + (hidden.length ? '<section class="modal-section"><h3>Скрытые из подборки</h3>' +
+      '<ul class="hidden-list">' + hidden.map((title) => '<li><span>' + escapeHtml(title.title) +
+        '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
+        '">Вернуть</button></li>').join("") + "</ul></section>" : "") + "</div>");
+  }
+
+  function changeStatus(title, status) {
+    const item = entry(title.id);
+    const progress = status === "watched" && title.episodes ? title.episodes : item.progress;
+    model.update(library, title.id, { status, progress });
+    persist(status ? "Статус обновлён · " + statuses[status] : "Убрано из коллекции");
+    render();
+  }
+
+  function changeProgress(title, value) {
+    if (!Number.isInteger(value) || value < 0 || value > (title.episodes || 9999) || value === entry(title.id).progress) return;
+    const status = title.episodes && value === title.episodes ? "watched" : "watching";
+    model.update(library, title.id, { progress: value, status });
+    persist("Прогресс сохранён");
+    render();
+    openDetail(title.id);
+  }
+
+  function exportData() {
+    const payload = new Blob([JSON.stringify(library, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(payload);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "kinocompass-backup.json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  function focusAfterRender(selector, fallback = ".page-heading h1") {
+    const target = main.querySelector(selector) || main.querySelector(fallback);
+    if (target?.matches("h1, h2")) target.tabIndex = -1;
+    target?.focus({ preventScroll: true });
+  }
+
+  const actions = {
+    taste: openTaste,
+    detail: (button) => openDetail(button.dataset.id),
+    custom: openCustom,
+    settings: openSettings,
+    close: () => modal.close(),
+    export: exportData,
+    import: () => importFile.click(),
+    bookmark: (button) => {
+      const id = button.dataset.id;
+      const title = findTitle(id);
+      const item = entry(id);
+      if (item.status && item.status !== "watchlist") {
+        openDetail(id);
+        return;
+      }
+      changeStatus(title, item.status ? "" : "watchlist");
+      focusAfterRender('.card-save[data-id="' + id + '"]', "#shelf-title");
+    },
+    hide: () => {
+      const hidden = !entry(detailId).hidden;
+      model.update(library, detailId, { hidden });
+      persist(hidden ? "Скрыто из подборки" : "Возвращено в подборку");
+      render();
+      openDetail(detailId);
+    },
+    "save-taste": () => {
+      library.genres = [...draftGenres];
+      library.tasteUpdated = Date.now();
+      for (const id of draftStars) {
+        model.update(library, id, { rating: 5, status: entry(id).status || "watched" });
+      }
+      persist("Подборка обновлена");
+      modal.close();
+      navigate("discover", { focus: true });
+    },
+    "clear-search": () => navigate("catalog", { focus: true }),
+    more: () => {
+      showAll = true;
+      render();
+      focusAfterRender(".card:nth-child(13) .title-button", "#shelf-title");
+    }
+  };
+
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[data-view]");
+    if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      navigate(link.dataset.view, { focus: true });
+      return;
+    }
+
+    const button = event.target.closest("button");
+    if (!button) return;
+    const action = actions[button.dataset.action];
+    if (typeof action === "function") {
+      action(button);
+      return;
+    }
+
+    const data = button.dataset;
+    if (data.format || data.genre) {
+      if (data.format) format = data.format;
+      if (data.genre) genre = data.genre;
+      showAll = false;
+      render();
+      focusAfterRender(data.format ? '[data-format="' + format + '"]' : '[data-genre="' + genre + '"]');
+    } else if (data.tasteGenre || data.seed) {
+      const choices = data.tasteGenre ? draftGenres : draftStars;
+      const id = data.tasteGenre || data.seed;
+      if (choices.has(id)) choices.delete(id);
+      else choices.add(id);
+      if (data.seed) {
+        fillTastePicks();
+        modal.querySelector('[data-seed="' + id + '"]')?.focus({ preventScroll: true });
+      } else {
+        button.setAttribute("aria-pressed", choices.has(id));
+      }
+    } else if (data.status !== undefined) {
+      changeStatus(findTitle(detailId), data.status);
+      openDetail(detailId);
+    } else if (data.rate !== undefined) {
+      const rating = Number(data.rate);
+      model.update(library, detailId, { rating, status: entry(detailId).status || (rating ? "watched" : "") });
+      persist(rating ? "Оценка сохранена" : "Оценка снята");
+      render();
+      openDetail(detailId);
+    } else if (data.progress) {
+      changeProgress(findTitle(detailId), entry(detailId).progress + Number(data.progress));
+    } else if (data.restore) {
+      model.update(library, data.restore, { hidden: false });
+      persist("Возвращено в подборку");
+      render();
+      openSettings();
+    }
+  });
+
+  searchInput.addEventListener("input", () => {
+    query = searchInput.value.slice(0, 120);
+    clearTimeout(searchTimer);
+    if (view !== "catalog") navigate("catalog", { keepQuery: true });
+    else searchTimer = setTimeout(render, 110);
+  });
+
+  document.addEventListener("input", (event) => {
+    if (event.target.id === "taste-search") fillTastePicks();
+  });
+
+  document.addEventListener("change", (event) => {
+    if (event.target.id === "genre-select") {
+      genre = event.target.value || "all";
+      showAll = false;
+      render();
+      document.querySelector("#genre-select")?.focus({ preventScroll: true });
+    }
+    if (event.target.id === "episode-count" && event.target.reportValidity()) {
+      changeProgress(findTitle(detailId), event.target.valueAsNumber);
+    }
+  });
+
+  document.addEventListener("submit", (event) => {
+    if (event.target.id === "search-form") {
+      event.preventDefault();
+      navigate("catalog", { keepQuery: true, focus: true });
+    }
+    if (event.target.id === "progress-form") {
+      event.preventDefault();
+      const input = event.target.querySelector("#episode-count");
+      if (input.reportValidity()) changeProgress(findTitle(detailId), input.valueAsNumber);
+    }
+    if (event.target.id !== "custom-form") return;
+    event.preventDefault();
+    const fields = new FormData(event.target);
+    const key = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const title = model.cleanCustom({
+      id: "custom-" + key,
+      title: fields.get("title"),
+      type: fields.get("type"),
+      year: Number(fields.get("year")),
+      genres: [fields.get("genre")]
+    });
+    if (!title) {
+      modal.querySelector("#custom-error").textContent = "Введите название.";
+      return;
+    }
+    const status = fields.get("status");
+    if (library.custom.length >= 2000) {
+      modal.querySelector("#custom-error").textContent = "В коллекции достигнут лимит собственных названий.";
+      return;
+    }
+    const existing = allTitles().find((item) => item.type === title.type &&
+      (!item.year || !title.year || item.year === title.year) && (
+        model.normalize(item.title) === model.normalize(title.title) ||
+        model.normalize(item.original) === model.normalize(title.title) ||
+        model.normalize(item.aliases) === model.normalize(title.title)
+      ));
+    if (existing) {
+      if (!entry(existing.id).status) changeStatus(existing, status);
+      else announce("Это название уже в вашей коллекции");
+      openDetail(existing.id);
+      return;
+    }
+    library.custom.push(title);
+    changeStatus(title, status);
+    modal.close();
+    navigate(status, { focus: true });
+  });
+
+  importFile.addEventListener("change", async () => {
+    const [file] = importFile.files;
+    importFile.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 2_000_000) throw new Error("Слишком большой файл.");
+      const imported = model.validate(JSON.parse(await file.text()));
+      const merged = model.merge(library, imported, true);
+      if (merged.custom.length > 2000) throw new Error("Слишком много названий.");
+      library = merged;
+      persist("Резервная копия загружена");
+      render();
+      if (activeModal === "settings") openSettings();
+    } catch {
+      announce("Не удалось загрузить копию. Выберите JSON, скачанный в Кинокомпасе.");
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (modal.open || event.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      searchInput.focus();
+    }
+  });
+
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) modal.close();
+  });
+  modal.addEventListener("close", () => {
+    activeModal = "";
+    detailId = "";
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    else if (!main.contains(document.activeElement) && document.activeElement === document.body) main.focus({ preventScroll: true });
+    returnFocus = null;
+  });
+
+  window.addEventListener("hashchange", () => {
+    const next = getRoute();
+    if (next && next !== view) navigate(next, { focus: true });
+  });
+
+  window.addEventListener("storage", (event) => {
+    if (event.key !== model.storageKey || !event.newValue) return;
+    try {
+      library = model.merge(library, model.validate(JSON.parse(event.newValue)));
+      render();
+      if (activeModal === "detail") openDetail(detailId);
+      if (activeModal === "settings") openSettings();
+    } catch {
+      announce("Не удалось обновить список из другой вкладки.");
+    }
+  });
+
+  render();
+})();

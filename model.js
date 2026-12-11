@@ -1,0 +1,162 @@
+(() => {
+  "use strict";
+
+  const { titles, genres, tones } = globalThis.KinoCatalog;
+  const builtIn = new Map(titles.map((title) => [title.id, title]));
+  const statuses = { watchlist: "Хочу посмотреть", watching: "Смотрю", watched: "Просмотрено" };
+  const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, updated: 0 };
+  const storageKey = "kinocompass:v1";
+  const customId = /^custom-[a-z0-9-]{8,75}$/;
+
+  function blank() {
+    return { version: 1, genres: [], tasteUpdated: 0, entries: Object.create(null), custom: [] };
+  }
+
+  function boundedInt(value, minimum, maximum, fallback = minimum) {
+    return Number.isInteger(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
+  }
+
+  function cleanText(value, limit) {
+    return typeof value === "string" ? value.trim().slice(0, limit) : "";
+  }
+
+  function cleanCustom(raw) {
+    if (!raw || typeof raw.id !== "string" || !customId.test(raw.id)) return null;
+    const type = raw.type === "series" ? "series" : "movie";
+    const title = cleanText(raw.title, 120);
+    if (!title) return null;
+    return {
+      id: raw.id,
+      title,
+      original: cleanText(raw.original, 120),
+      year: raw.year ? boundedInt(raw.year, 1870, 2100, 0) : 0,
+      type,
+      genres: Array.isArray(raw.genres) ? [...new Set(raw.genres.filter((genre) => Object.hasOwn(genres, genre)))].slice(0, 3) : [],
+      summary: cleanText(raw.summary, 500),
+      art: "",
+      episodes: type === "series" ? boundedInt(raw.episodes, 0, 9999) : 0,
+      tones: [],
+      aliases: "",
+      priority: 0,
+      custom: true
+    };
+  }
+
+  function validate(raw) {
+    if (!raw || raw.version !== 1 || !Array.isArray(raw.genres) ||
+        !Array.isArray(raw.custom) || !raw.entries || typeof raw.entries !== "object" || Array.isArray(raw.entries)) {
+      throw new Error("Это не резервная копия Кинокомпаса.");
+    }
+
+    const library = blank();
+    library.genres = [...new Set(raw.genres.filter((genre) => Object.hasOwn(genres, genre)))];
+    library.tasteUpdated = boundedInt(raw.tasteUpdated, 0, Number.MAX_SAFE_INTEGER);
+    const custom = new Map();
+    for (const rawTitle of raw.custom.slice(0, 2000)) {
+      const title = cleanCustom(rawTitle);
+      if (title) custom.set(title.id, title);
+    }
+    library.custom = [...custom.values()];
+
+    for (const [id, rawEntry] of Object.entries(raw.entries)) {
+      const title = builtIn.get(id) ?? custom.get(id);
+      if (!title || !rawEntry || typeof rawEntry !== "object") continue;
+      const status = Object.hasOwn(statuses, rawEntry.status) ? rawEntry.status : "";
+      const rating = boundedInt(rawEntry.rating, 0, 5);
+      const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, title.episodes || 9999) : 0;
+      const hidden = rawEntry.hidden === true;
+      const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);
+      library.entries[id] = { status, rating, progress, hidden, updated };
+    }
+    return library;
+  }
+
+  function merge(current, imported, combineGenres = false) {
+    const merged = blank();
+    const newestTaste = current.tasteUpdated >= imported.tasteUpdated ? current : imported;
+    merged.genres = combineGenres ? [...new Set([...current.genres, ...imported.genres])] : newestTaste.genres;
+    merged.tasteUpdated = combineGenres ? Date.now() : newestTaste.tasteUpdated;
+    merged.custom = [...new Map([...current.custom, ...imported.custom].map((title) => [title.id, title])).values()];
+    Object.assign(merged.entries, current.entries);
+    for (const [id, entry] of Object.entries(imported.entries)) {
+      if (!Object.hasOwn(merged.entries, id) || entry.updated > merged.entries[id].updated) {
+        merged.entries[id] = entry;
+      }
+    }
+    return merged;
+  }
+
+  function update(library, id, fields) {
+    library.entries[id] = { ...entryDefaults, ...library.entries[id], ...fields, updated: Date.now() };
+    return library.entries[id];
+  }
+
+  function normalize(value) {
+    return value.toLocaleLowerCase("ru").replace(/ё/g, "е").normalize("NFD")
+      .replace(/([a-z])\p{M}+/gu, "$1").normalize("NFC")
+      .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+
+  function search(candidates, query) {
+    const normalized = normalize(query);
+    if (!normalized) return candidates;
+    const words = normalized.split(" ");
+    return candidates.map((title) => {
+      const names = [title.title, title.original, title.aliases].map(normalize);
+      const searchable = [...names, title.year || ""].join(" ");
+      if (!words.every((word) => searchable.includes(word))) return null;
+      const score = names.includes(normalized) ? 2 : Number(names.some((name) => name.startsWith(normalized)));
+      return { title, score };
+    }).filter(Boolean).sort((a, b) => b.score - a.score).map(({ title }) => title);
+  }
+
+  function overlap(left, right) {
+    if (!left.length || !right.length) return 0;
+    const common = left.filter((value) => right.includes(value)).length;
+    return common / Math.sqrt(left.length * right.length);
+  }
+
+  function similarity(left, right) {
+    const commonGenres = overlap(left.genres, right.genres);
+    const commonTones = overlap(left.tones, right.tones);
+    return commonGenres * 0.53 + commonTones * 0.47 * (commonGenres ? 1 : 0.3);
+  }
+
+  function recommendations(candidates, library) {
+    const byId = new Map([...titles, ...library.custom].map((title) => [title.id, title]));
+    const seeds = Object.entries(library.entries).flatMap(([id, entry]) => {
+      const title = byId.get(id);
+      const weight = entry.rating ? entry.rating - 3 : entry.hidden ? -0.9 : 0;
+      return title && weight ? [{ title, weight }] : [];
+    });
+
+    return candidates.filter((title) => {
+      const entry = library.entries[title.id] ?? entryDefaults;
+      return !title.custom && !entry.hidden && !entry.status && !entry.rating;
+    }).map((title) => {
+      const preferred = title.genres.filter((genre) => library.genres.includes(genre));
+      const signals = seeds.map((seed) => ({
+        title: seed.title,
+        strength: Math.pow(similarity(title, seed.title), 1.65) * seed.weight
+      }));
+      const positives = signals.filter(({ strength }) => strength > 0).sort((a, b) => b.strength - a.strength);
+      const strongest = positives[0];
+      const positive = positives.slice(0, 4).reduce((sum, signal, index) => sum + signal.strength / (index + 1), 0);
+      const negative = signals.filter(({ strength }) => strength < 0).sort((a, b) => a.strength - b.strength)
+        .slice(0, 4).reduce((sum, signal, index) => sum + signal.strength / (index + 1), 0);
+      const prior = title.priority * (seeds.length || library.genres.length ? 0.58 : 2);
+      const score = prior + Math.sqrt(preferred.length) * 1.48 + positive * 3.8 + negative * 4.1;
+
+      let reason = "";
+      if (strongest?.strength >= 0.26 && positive + negative > 0.06) {
+        const sharedTone = title.tones.find((tone) => strongest.title.tones.includes(tone));
+        reason = "Похоже на «" + strongest.title.title + "»" + (sharedTone ? " · " + tones[sharedTone] : "");
+      } else if (preferred.length && score > prior) {
+        reason = "Жанр из вашего профиля · " + genres[preferred[0]];
+      }
+      return { title, score, reason };
+    }).sort((a, b) => b.score - a.score || a.title.title.localeCompare(b.title.title, "ru"));
+  }
+
+  globalThis.KinoModel = { blank, validate, merge, update, entryDefaults, statuses, storageKey, cleanCustom, boundedInt, normalize, search, recommendations };
+})();
