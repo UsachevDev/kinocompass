@@ -5,11 +5,14 @@
   const builtIn = new Map(titles.map((title) => [title.id, title]));
   const statuses = { watchlist: "Хочу посмотреть", watching: "Смотрю", watched: "Просмотрено" };
   const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, updated: 0 };
-  const storageKey = "kinocompass:v1";
+  const dataVersion = 2;
+  const maxRating = 10;
+  const storageKey = "kinocompass:v" + dataVersion;
+  const legacyStorageKey = "kinocompass:v1";
   const customId = /^custom-[a-z0-9-]{8,75}$/;
 
   function blank() {
-    return { version: 1, genres: [], tasteUpdated: 0, entries: Object.create(null), custom: [] };
+    return { version: dataVersion, genres: [], tasteUpdated: 0, entries: Object.create(null), custom: [] };
   }
 
   function boundedInt(value, minimum, maximum, fallback = minimum) {
@@ -43,11 +46,12 @@
   }
 
   function validate(raw) {
-    if (!raw || raw.version !== 1 || !Array.isArray(raw.genres) ||
+    if (!raw || (raw.version !== dataVersion && raw.version !== 1) || !Array.isArray(raw.genres) ||
         !Array.isArray(raw.custom) || !raw.entries || typeof raw.entries !== "object" || Array.isArray(raw.entries)) {
       throw new Error("Это не резервная копия Кинокомпаса.");
     }
 
+    const legacy = raw.version === 1;
     const library = blank();
     library.genres = [...new Set(raw.genres.filter((genre) => Object.hasOwn(genres, genre)))];
     library.tasteUpdated = boundedInt(raw.tasteUpdated, 0, Number.MAX_SAFE_INTEGER);
@@ -62,7 +66,7 @@
       const title = builtIn.get(id) ?? custom.get(id);
       if (!title || !rawEntry || typeof rawEntry !== "object") continue;
       const status = Object.hasOwn(statuses, rawEntry.status) ? rawEntry.status : "";
-      const rating = boundedInt(rawEntry.rating, 0, 5);
+      const rating = legacy ? boundedInt(rawEntry.rating, 0, 5) * 2 : boundedInt(rawEntry.rating, 0, maxRating);
       const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, title.episodes || 9999) : 0;
       const hidden = rawEntry.hidden === true;
       const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);
@@ -122,11 +126,16 @@
     return commonGenres * 0.53 + commonTones * 0.47 * (commonGenres ? 1 : 0.3);
   }
 
+  function ratingWeight(rating) {
+    // Keep the neutral point of the original 3/5 rating at 6/10.
+    return rating ? (rating - 6) / 2 : 0;
+  }
+
   function recommendations(candidates, library) {
     const byId = new Map([...titles, ...library.custom].map((title) => [title.id, title]));
     const seeds = Object.entries(library.entries).flatMap(([id, entry]) => {
       const title = byId.get(id);
-      const weight = entry.rating ? entry.rating - 3 : entry.hidden ? -0.9 : 0;
+      const weight = entry.rating ? ratingWeight(entry.rating) : entry.hidden ? -0.9 : 0;
       return title && weight ? [{ title, weight }] : [];
     });
 
@@ -158,5 +167,8 @@
     }).sort((a, b) => b.score - a.score || a.title.title.localeCompare(b.title.title, "ru"));
   }
 
-  globalThis.KinoModel = { blank, validate, merge, update, entryDefaults, statuses, storageKey, cleanCustom, boundedInt, normalize, search, recommendations };
+  globalThis.KinoModel = {
+    blank, validate, merge, update, entryDefaults, statuses, storageKey, legacyStorageKey, maxRating,
+    cleanCustom, boundedInt, normalize, search, recommendations, ratingWeight
+  };
 })();

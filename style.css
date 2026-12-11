@@ -764,16 +764,33 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
 }
 .rating-heading h3 { margin: 0; }
 .progress-row label { font-size: .91rem; font-weight: 800; }
-.stepper, .stars { display: flex; align-items: center; gap: 5px; }
+.stepper { display: flex; align-items: center; gap: 5px; }
 .stepper .icon-button:disabled { opacity: .45; }
 .stepper input { width: 59px; min-height: 36px; border: 1px solid #41404a; border-radius: 7px; background: #15151c; text-align: center; appearance: textfield; }
 .stepper input::-webkit-inner-spin-button { appearance: none; }
-.stars { margin-top: 5px; }
-.star-button { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; color: #9c99a9; }
-.star-button .icon { width: 24px; height: 24px; }
-.star-button:hover, .star-button.is-filled { color: #ffb577; }
-.star-button.is-filled .icon { fill: currentColor; }
-.star-button:hover { background: #353039; }
+.rating-options {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+.rating-choice {
+  min-width: 0;
+  min-height: 41px;
+  padding: 4px 0;
+  border: 1px solid #41404a;
+  border-radius: 8px;
+  background: #25252f;
+  color: var(--text);
+  font-size: .91rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.rating-choice:hover { background: #383740; border-color: #585362; }
+.rating-choice[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-dark); }
+.rating-value { color: var(--accent-text); font-size: .95rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.rating-value span { color: var(--muted); font-size: .82rem; }
+.rating-reset { display: flex; justify-content: flex-end; margin-top: 3px; }
 .detail-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 11px; }
 .text-button {
   display: inline-flex;
@@ -905,6 +922,8 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .detail-heading { grid-template-columns: 64px minmax(0, 1fr); min-height: 125px; gap: 9px; padding: 18px 49px 12px 16px; }
   .detail-art { width: 64px; }
   .detail-heading h2 { font-size: 1.42rem; }
+  .rating-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .rating-choice { min-height: 44px; }
   .modal-close { top: 9px; right: 9px; }
   .section-heading .quiet-link { white-space: nowrap; }
 }

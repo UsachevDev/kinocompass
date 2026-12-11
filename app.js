@@ -3,7 +3,8 @@
 
   const { titles, genres } = globalThis.KinoCatalog;
   const model = globalThis.KinoModel;
-  const { statuses } = model;
+  const { statuses, maxRating } = model;
+  const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
   const pages = {
     discover: "Что посмотреть?",
     catalog: "Каталог",
@@ -40,8 +41,7 @@
   let searchTimer;
 
   try {
-    const saved = localStorage.getItem(model.storageKey);
-    if (saved) library = model.validate(JSON.parse(saved));
+    library = readStoredLibrary();
   } catch {
     announce("Сохранённый список недоступен. Можно восстановить его из резервной копии.");
   }
@@ -100,15 +100,17 @@
     toastTimer = setTimeout(() => { toast.textContent = ""; }, 4200);
   }
 
+  function readStoredLibrary() {
+    const saved = localStorage.getItem(model.storageKey) ?? localStorage.getItem(model.legacyStorageKey);
+    return saved ? model.validate(JSON.parse(saved)) : model.blank();
+  }
+
   function persist(message = "") {
     try {
-      const saved = localStorage.getItem(model.storageKey);
-      if (saved) {
-        try {
-          library = model.merge(library, model.validate(JSON.parse(saved)));
-        } catch {
-          // A new collection can still be saved when the old record is unreadable.
-        }
+      try {
+        library = model.merge(library, readStoredLibrary());
+      } catch {
+        // A new collection can still be saved when the old record is unreadable.
       }
       localStorage.setItem(model.storageKey, JSON.stringify(library));
       if (message) announce(message);
@@ -181,7 +183,8 @@
       title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + bookmark(title) + "</div>" +
       '<h3 id="name-' + title.id + '"><button class="title-button" type="button" data-action="detail" data-id="' + title.id + '">' +
       escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + metadata(title) +
-      "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из 5">' + icon("star") + item.rating + "</span>" : "") +
+      "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из ' + maxRating + '">' +
+        icon("star") + item.rating + "/" + maxRating + "</span>" : "") +
       '</div>' + (reason || progress ? '<div class="card-note">' + (reason ? escapeHtml(reason) : progress) + "</div>" : "") + "</article>";
   }
 
@@ -218,7 +221,7 @@
     const defaultGenre = genre === "all";
     const heroPick = defaultGenre ? ranked[0] : null;
     const picks = heroPick ? ranked.slice(1) : ranked;
-    const signals = library.genres.length || Object.values(library.entries).some((item) => item.rating && item.rating !== 3);
+    const signals = library.genres.length || Object.values(library.entries).some((item) => model.ratingWeight(item.rating));
     const description = signals
       ? "Подборка по вашим жанрам и оценкам."
       : "Подборка станет точнее, когда вы отметите любимые фильмы и сериалы.";
@@ -304,10 +307,10 @@
     const candidates = searchField.value.trim() ? model.search(allTitles(), searchField.value) : sample;
     const container = modal.querySelector("#taste-picks");
     container.innerHTML = candidates.length ? candidates.slice(0, 9).map((title) => {
-      const current = entry(title.id).rating === 5;
+      const current = entry(title.id).rating === maxRating;
       const selected = current || draftStars.has(title.id);
       return '<button class="taste-pick" type="button" data-seed="' + title.id + '" aria-pressed="' + selected + '"' +
-        (current ? ' disabled title="Уже оценено на 5"' : "") + ">" + icon(selected ? "check" : "plus") +
+        (current ? ' disabled title="Уже оценено на ' + maxRating + '"' : "") + ">" + icon(selected ? "check" : "plus") +
         '<span>' + escapeHtml(title.title) + '<small>' + [title.year, pronounceTitle(title)].filter(Boolean).join(" · ") +
         "</small></span></button>";
     }).join("") : '<p class="field-help">Ничего не нашлось. Попробуйте другое название.</p>';
@@ -323,7 +326,7 @@
       Object.entries(genres).map(([key, label]) =>
         '<button class="chip" type="button" data-taste-genre="' + key + '" aria-pressed="' + draftGenres.has(key) + '">' + label + "</button>"
       ).join("") + '</div></fieldset><fieldset class="taste-titles"><legend>Что вам понравилось</legend>' +
-      '<p class="field-help">У выбранных названий появится оценка 5.</p><label class="dialog-search">' + icon("search") +
+      '<p class="field-help">У выбранных названий появится оценка ' + maxRating + " из " + maxRating + '.</p><label class="dialog-search">' + icon("search") +
       '<input id="taste-search" type="search" placeholder="Найти по названию" aria-label="Найти любимый фильм или сериал" autocomplete="off"></label>' +
       '<div id="taste-picks" class="taste-picks"></div></fieldset><div class="dialog-footer">' +
       '<span id="taste-count" class="field-help" role="status"></span>' +
@@ -340,10 +343,9 @@
       '<button class="status-button" type="button" data-status="' + status + '" data-focus-key="' + status +
       '" aria-pressed="' + (item.status === status) + '">' + icon(statusIcons[status]) + label + "</button>"
     ).join("");
-    const rating = [1, 2, 3, 4, 5].map((value) =>
-      '<button type="button" class="star-button' + (value <= item.rating ? " is-filled" : "") +
-      '" data-rate="' + value + '" data-focus-key="rate-' + value + '" aria-pressed="' + (value === item.rating) +
-      '" aria-label="' + value + ' из 5">' + icon("star") + "</button>"
+    const rating = ratingValues.map((value) =>
+      '<button type="button" class="rating-choice" data-rate="' + value + '" data-focus-key="rate-' + value +
+      '" aria-pressed="' + (value === item.rating) + '" aria-label="' + value + " из " + maxRating + '">' + value + "</button>"
     ).join("");
     let progress = "";
     if (title.type === "series" && ["watching", "watched"].includes(item.status)) {
@@ -367,8 +369,10 @@
       '<section class="modal-section"><h3>Статус просмотра</h3><div class="status-choices" role="group" aria-label="Статус просмотра">' +
       options + "</div></section>" + progress +
       '<section class="modal-section"><div class="rating-heading"><h3>Ваша оценка</h3>' +
-      (item.rating ? '<button class="text-button" type="button" data-rate="0">Снять оценку</button>' : "") +
-      '</div><div class="stars" role="group" aria-label="Оценка от 1 до 5">' + rating + "</div></section>" +
+      (item.rating ? '<span class="rating-value">' + item.rating + ' <span>/ ' + maxRating + '</span></span>' : "") +
+      '</div><div class="rating-options" role="group" aria-label="Оценка от 1 до ' + maxRating + '">' + rating + "</div>" +
+      (item.rating ? '<div class="rating-reset"><button class="text-button" type="button" data-rate="0">Снять оценку</button></div>' : "") +
+      "</section>" +
       '<div class="detail-footer">' +
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
       (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
@@ -469,7 +473,7 @@
       library.genres = [...draftGenres];
       library.tasteUpdated = Date.now();
       for (const id of draftStars) {
-        model.update(library, id, { rating: 5, status: entry(id).status || "watched" });
+        model.update(library, id, { rating: maxRating, status: entry(id).status || "watched" });
       }
       persist("Подборка обновлена");
       modal.close();
@@ -523,9 +527,10 @@
     } else if (data.rate !== undefined) {
       const rating = Number(data.rate);
       model.update(library, detailId, { rating, status: entry(detailId).status || (rating ? "watched" : "") });
-      persist(rating ? "Оценка сохранена" : "Оценка снята");
+      persist(rating ? "Сохранена оценка " + rating + " из " + maxRating : "Оценка снята");
       render();
       openDetail(detailId);
+      if (!rating) modal.querySelector('[data-rate="1"]').focus({ preventScroll: true });
     } else if (data.progress) {
       changeProgress(findTitle(detailId), entry(detailId).progress + Number(data.progress));
     } else if (data.restore) {
