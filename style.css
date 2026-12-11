@@ -329,6 +329,7 @@ img { display: block; max-width: 100%; }
 }
 
 .art {
+  position: relative;
   display: grid;
   place-items: center;
   background-color: #292737;
@@ -337,9 +338,20 @@ img { display: block; max-width: 100%; }
   background-position: center center;
   background-size: cover;
 }
+.cover-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .16s ease-out;
+}
+.cover-photo.is-loaded { opacity: 1; }
 
 .hero-scene { position: absolute; z-index: -2; }
 .hero-scene-wide { inset: 0; background-position: 70% center; }
+.hero-scene-wide .cover-photo { object-position: 70% center; }
 
 .hero-scene-poster {
   inset: 50% 0 auto auto;
@@ -357,7 +369,7 @@ img { display: block; max-width: 100%; }
 }
 
 .hero:has(.hero-scene-wide) .hero-shade {
-  background: linear-gradient(90deg, #0b1219b0, #0b12196b 36%, transparent 72%),
+  background: linear-gradient(90deg, #0b1219ed, #0b1219bf 34%, transparent 75%),
     linear-gradient(0deg, #0a11189c, transparent 56%);
 }
 
@@ -564,7 +576,6 @@ img { display: block; max-width: 100%; }
   justify-items: start;
   padding: 10%;
 }
-.art-personal:not(.hero-scene) { position: relative; }
 .art-personal::before {
   position: absolute;
   z-index: -1;
@@ -835,12 +846,19 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
 
 .custom-form { display: grid; gap: 13px; }
 .custom-form label { display: grid; min-width: 0; gap: 5px; font-size: .86rem; font-weight: 800; }
-.custom-form input, .custom-form select { width: 100%; min-height: 42px; padding: 8px 11px; border: 1px solid #3d3b49; border-radius: 8px; background: #16161d; color: var(--text); font-size: .89rem; font-weight: 650; }
+.custom-form input, .custom-form select, .poster-form-row input { width: 100%; min-height: 42px; padding: 8px 11px; border: 1px solid #3d3b49; border-radius: 8px; background: #16161d; color: var(--text); font-size: .89rem; font-weight: 650; }
 .custom-form select { padding-right: 27px; }
+.poster-form-row { display: flex; gap: 7px; margin-block: 5px; }
+.poster-form-row input { min-width: 0; }
+.poster-form-row .button { flex: 0 0 auto; }
+.poster-form-row .button:disabled { opacity: .65; }
+.poster-feedback:empty { display: none; }
 .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .field-error:empty { display: none; }
 .field-error { color: var(--accent-text); font-size: .85rem; }
 .settings-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-source { margin-top: 16px; color: var(--muted); font-size: .81rem; }
+.settings-source a { text-decoration: underline; text-underline-offset: .16em; }
 .hidden-list { display: grid; gap: 5px; padding: 0; list-style: none; }
 .hidden-list li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--edge); }
 .hidden-list span { overflow-wrap: anywhere; }
@@ -916,7 +934,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .taste-trigger .icon { width: 15px; height: 15px; }
   .header-actions { grid-column: 2; grid-row: 1; gap: 5px; }
   .search { grid-column: 1 / -1; width: 100%; }
-  .search input, .dialog-search input, .custom-form input, .custom-form select, .stepper input { font-size: 1rem; }
+  .search input, .dialog-search input, .custom-form input, .custom-form select, .poster-form-row input, .stepper input { font-size: 1rem; }
   .search kbd { display: none; }
   .toast:not(:empty) { bottom: max(67px, calc(62px + env(safe-area-inset-bottom))); }
 }
@@ -930,6 +948,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .hero h2 { font-size: clamp(2rem, 8.3vw, 2.8rem); margin-block: 7px; }
   .hero-description { font-size: .92rem; margin-top: 8px; }
   .hero-scene-wide { background-position: 79% 15%; }
+  .hero-scene-wide .cover-photo { object-position: 79% 15%; }
   .hero-scene-poster { inset: 0 0 auto auto; width: 82%; transform: translateY(-22%); }
   .hero-shade, .hero:has(.hero-scene-wide) .hero-shade {
     background: linear-gradient(0deg, #0b1219 10%, #0b1219f3 44%, #0b12192e 94%), linear-gradient(90deg, #0b121966, transparent);
@@ -948,6 +967,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .detail-heading h2 { font-size: 1.42rem; }
   .rating-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .rating-choice { min-height: 44px; }
+  .poster-form-row { flex-direction: column; }
   .modal-close { top: 9px; right: 9px; }
   .section-heading .quiet-link { white-space: nowrap; }
 }

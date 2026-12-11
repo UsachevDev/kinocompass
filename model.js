@@ -4,7 +4,7 @@
   const { titles, genres, tones } = globalThis.KinoCatalog;
   const builtIn = new Map(titles.map((title) => [title.id, title]));
   const statuses = { watchlist: "Хочу посмотреть", watching: "Смотрю", watched: "Просмотрено" };
-  const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, updated: 0 };
+  const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, posterId: "", updated: 0 };
   const dataVersion = 2;
   const maxRating = 10;
   const storageKey = "kinocompass:v" + dataVersion;
@@ -69,8 +69,9 @@
       const rating = legacy ? boundedInt(rawEntry.rating, 0, 5) * 2 : boundedInt(rawEntry.rating, 0, maxRating);
       const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, title.episodes || 9999) : 0;
       const hidden = rawEntry.hidden === true;
+      const posterId = title.custom && typeof rawEntry.posterId === "string" && /^tt\d{7,12}$/.test(rawEntry.posterId) ? rawEntry.posterId : "";
       const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);
-      library.entries[id] = { status, rating, progress, hidden, updated };
+      library.entries[id] = { status, rating, progress, hidden, posterId, updated };
     }
     return library;
   }

@@ -2,7 +2,7 @@
   "use strict";
 
   const { titles, genres } = globalThis.KinoCatalog;
-  const { artworkFor } = globalThis.KinoCovers;
+  const { artworkFor, imageFor, findPoster } = globalThis.KinoCovers;
   const model = globalThis.KinoModel;
   const { statuses, maxRating } = model;
   const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
@@ -88,12 +88,17 @@
     return [includeFormat ? pronounceTitle(title) : "", title.year, genres[title.genres[0]]].filter(Boolean).join(" · ");
   }
 
-  function art(title, classes = "") {
+  function art(title, classes = "", kind = "poster") {
     const artwork = artworkFor(title);
     const caption = artwork.startsWith("art-personal ")
       ? '<span class="cover-title">' + escapeHtml(title.title) + "</span>"
       : "";
-    return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + caption + "</div>";
+    const src = imageFor(title, entry(title.id).posterId, kind);
+    const heroArt = classes.startsWith("hero-scene");
+    const loading = heroArt || classes === "detail-art" ? "eager" : "lazy";
+    const picture = src ? '<img class="cover-photo" alt="" decoding="async" referrerpolicy="no-referrer" loading="' + loading +
+      '"' + (heroArt ? ' fetchpriority="high"' : "") + ' src="' + src + '">' : "";
+    return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + caption + picture + "</div>";
   }
 
   function announce(message) {
@@ -199,7 +204,7 @@
     const isWide = title.art === "severance";
     const sceneType = isWide ? "hero-scene hero-scene-wide" : "hero-scene hero-scene-poster";
     const detailsLabel = title.type === "series" ? "О сериале" : "О фильме";
-    return '<section class="hero" aria-label="Выбор на вечер">' + art(title, sceneType) +
+    return '<section class="hero" aria-label="Выбор на вечер">' + art(title, sceneType, isWide ? "background" : "poster") +
       '<div class="hero-shade"></div><div class="hero-content"><div class="hero-kicker">' + icon("spark") +
       '<span>Выбор на вечер</span></div><h2>' + escapeHtml(title.title) +
       '</h2><p class="hero-meta">' + metadata(title) + '</p><p class="hero-description">' +
@@ -376,10 +381,53 @@
       '</div><div class="rating-options" role="group" aria-label="Оценка от 1 до ' + maxRating + '">' + rating + "</div>" +
       (item.rating ? '<div class="rating-reset"><button class="text-button" type="button" data-rate="0">Снять оценку</button></div>' : "") +
       "</section>" +
+      (title.custom ? customPosterForm(title, item) : "") +
       '<div class="detail-footer">' +
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
       (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
         icon("hide") + (item.hidden ? "Вернуть в подборку" : "Скрыть из подборки") + "</button>") + "</div></div>");
+  }
+
+  function customPosterForm(title, item) {
+    const query = item.posterId ? "https://www.imdb.com/title/" + item.posterId + "/" : title.original || title.title;
+    return '<section class="modal-section"><h3>Постер</h3><form id="poster-form">' +
+      '<label class="field-help" for="poster-query">Оригинальное название или ссылка на IMDb</label>' +
+      '<div class="poster-form-row"><input id="poster-query" autocomplete="off" type="text" maxlength="180" required value="' +
+      escapeHtml(query) + '"><button class="button button-outline" data-focus-key="find-poster" type="submit">' +
+      icon("search") + 'Найти постер</button></div><p class="field-help poster-feedback" role="status"></p></form></section>';
+  }
+
+  async function savePoster(form) {
+    const title = findTitle(detailId);
+    if (!title?.custom) return;
+    const input = form.querySelector("#poster-query");
+    const submit = form.querySelector('button[type="submit"]');
+    const feedback = form.querySelector(".poster-feedback");
+    const query = input.value.trim();
+    if (!query) {
+      feedback.textContent = "Введите оригинальное название или ссылку на IMDb.";
+      return;
+    }
+    submit.disabled = true;
+    input.readOnly = true;
+    feedback.textContent = "Ищем постер…";
+    try {
+      const posterId = await findPoster(title, query);
+      if (!form.isConnected) return;
+      if (!posterId) {
+        feedback.textContent = "Точного совпадения нет. Проверьте название или укажите ссылку на IMDb.";
+        return;
+      }
+      model.update(library, title.id, { posterId });
+      persist("Постер обновлён");
+      render();
+      openDetail(title.id);
+    } catch {
+      feedback.textContent = "Поиск постеров временно недоступен. Попробуйте ещё раз.";
+    } finally {
+      submit.disabled = false;
+      input.readOnly = false;
+    }
   }
 
   function openCustom() {
@@ -408,7 +456,8 @@
       'Загрузить JSON</button></div>' + (hidden.length ? '<section class="modal-section"><h3>Скрытые из подборки</h3>' +
       '<ul class="hidden-list">' + hidden.map((title) => '<li><span>' + escapeHtml(title.title) +
         '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
-        '">Вернуть</button></li>').join("") + "</ul></section>" : "") + "</div>");
+        '">Вернуть</button></li>').join("") + "</ul></section>" : "") +
+      '<p class="settings-source">Источник постеров <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a></p></div>');
   }
 
   function changeStatus(title, status) {
@@ -568,6 +617,11 @@
   });
 
   document.addEventListener("submit", (event) => {
+    if (event.target.id === "poster-form") {
+      event.preventDefault();
+      void savePoster(event.target);
+      return;
+    }
     if (event.target.id === "search-form") {
       event.preventDefault();
       navigate("catalog", { keepQuery: true, focus: true });
@@ -668,6 +722,12 @@
       announce("Не удалось обновить список из другой вкладки.");
     }
   });
+
+  document.addEventListener("load", (event) => {
+    if (event.target instanceof HTMLImageElement && event.target.classList.contains("cover-photo")) {
+      event.target.classList.add("is-loaded");
+    }
+  }, true);
 
   render();
 })();
