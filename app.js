@@ -18,7 +18,8 @@
     watching: "Смотрю",
     watched: "Просмотрено",
     releases: "Премьеры",
-    favorites: "Избранное"
+    favorites: "Избранное",
+    ratings: "Мои оценки"
   };
   const formats = { all: "Всё", movie: "Фильмы", series: "Сериалы" };
   const statusIcons = { watchlist: "bookmark", watching: "play", watched: "seen" };
@@ -115,6 +116,7 @@
 
   function episodeCardText(title, item) {
     if (title.type !== "series") return "";
+    if (item.status === "watched" && !item.progress) return "Прогресс не указан";
     const info = episodeData.forSeries(episodeId(title));
     if (!info) return item.progress ? plural(item.progress, "серия", "серии", "серий") : "";
     const total = info.episodes.length;
@@ -183,7 +185,10 @@
       if (node.isConnected) node.innerHTML = seriesNote(title);
     };
     if (request && !episodeData.forSeries(imdb)) update();
-    request?.then(update);
+    if (request || entry(title.id).pendingCompletion) Promise.resolve(request).then(() => {
+      resolveCompletion(title, imdb);
+      update();
+    });
   }
 
   const visibleSeries = new Set();
@@ -384,25 +389,31 @@
       watchlist: "Ваши фильмы и сериалы на будущее.",
       watching: "Здесь видны ваш прогресс и даты ближайших премьер.",
       watched: "Оценки отсюда помогают уточнить подборку.",
+      ratings: "Все ваши оценки, включая сериалы, которые вы ещё смотрите.",
       favorites: "Любимые фильмы и сериалы из всех списков."
     };
     const extra = view === "watching" ? '<a href="#releases" data-view="releases" class="button button-outline">' + icon("calendar") + 'Премьеры и новые серии</a>' :
-      view === "watched" ? '<button class="button button-outline" data-action="stats">' + icon("star") + 'Статистика</button>' :
+      view === "watched" || view === "ratings" ? (view === "watched" ?
+        '<a href="#ratings" class="button button-outline" data-view="ratings">' + icon("star") + 'Мои оценки</a>' :
+        '<a href="#watched" class="button button-outline" data-view="watched">' + icon("seen") + 'Просмотрено</a>') +
+        '<button class="button button-outline" data-action="stats">Статистика</button>' :
       filtered.length ? '<button class="button button-outline" data-action="random">' + icon("shuffle") + 'Выбрать за меня</button>' : "";
     const sorting = '<div class="select-wrap"><select id="sort" aria-label="Сортировка">' +
       Object.entries({ recent: "Сначала недавние", title: "По названию", rating: "По моей оценке", year: "По году выхода" })
         .map(([key, name]) => '<option value="' + key + '"' + (sort === key ? " selected" : "") + ">" + name + "</option>").join("") + "</select></div>";
-    return heading(pages[view], descriptions[view], '<div class="row-actions">' + extra + (view === "favorites" ? "" : addButton()) + '</div>') +
+    return heading(pages[view], descriptions[view], '<div class="row-actions">' + extra + (["favorites", "ratings"].includes(view) ? "" : addButton()) + '</div>') +
       (saved.length ? '<section class="shelf catalog-shelf" aria-label="Фильмы и сериалы"><div class="catalog-controls">' +
         formatSwitch() + sorting + '</div><p class="result-count">' + plural(filtered.length, "название", "названия", "названий") + "</p>" +
         (filtered.length ? grid(filtered.map((title) => ({ title }))) : empty("film", "Пока пусто", "В этом формате у вас ещё нет записей.")) + "</section>"
-      : empty(statusIcons[view] || "heart", "Здесь пока пусто",
+      : empty(statusIcons[view] || (view === "ratings" ? "star" : "heart"), "Здесь пока пусто",
+        view === "ratings" ? "Поставьте оценку в карточке фильма или сериала." :
         view === "favorites" ? "Нажмите на сердце в карточке фильма или сериала." :
           view === "watchlist" ? "Нажмите «В список» в подборке или добавьте своё название." : "Откройте карточку фильма или сериала и выберите нужный статус.",
         '<a class="button button-primary" href="#discover" data-view="discover">' + icon("compass") + "Открыть подборку</a>"));
   }
 
   function inCollection(title) {
+    if (view === "ratings") return entry(title.id).rating > 0;
     return view === "favorites" ? entry(title.id).favorite : entry(title.id).status === view;
   }
 
@@ -508,7 +519,9 @@
       (checks.size ? " disabled" : "") + '>' + (checks.size ? "Проверяем…" : "Обновить") + '</button>' +
       '<button class="button button-primary" data-action="alerts" data-focus-key="alerts">' + icon("bell") + 'Уведомления</button></div>';
     const head = heading("Премьеры", "Новые серии и расписание из списка «Смотрю».", controls);
-    if (!shows.length) return head + empty("calendar", "Добавьте сериал в «Смотрю»",
+    const undoLink = undo ? '<div class="undo-row">Серия отмечена · ' + escapeHtml(undo.name) +
+      '<button class="text-button" data-action="undo-quick">Отменить</button></div>' : "";
+    if (!shows.length) return head + undoLink + empty("calendar", "Добавьте сериал в «Смотрю»",
       "Здесь появятся ближайшие премьеры и новые выпуски без спойлеров.",
       '<a class="button button-primary" href="#catalog" data-view="catalog">Открыть каталог</a>');
 
@@ -560,8 +573,6 @@
     const summary = '<div class="premiere-summary"><span>' + icon("bell") + 'Отслеживается ' + followed + ' из ' +
       shows.length + '</span><span>' + status + '</span></div>';
     const mark = unread.length ? '<button class="text-button" data-action="read">Прочитать все</button>' : "";
-    const undoLink = undo ? '<div class="undo-row">Серия отмечена · ' + escapeHtml(undo.name) +
-      '<button class="text-button" data-action="undo-quick">Отменить</button></div>' : "";
     const exportAll = '<button class="text-button" data-action="calendar">' + icon("download") + 'Скачать .ics</button>';
     return head + summary + releaseSection("Новые выпуски", inbox, mark) + undoLink +
       releaseSection("Можно смотреть · " + remaining, available.join("")) +
@@ -633,7 +644,7 @@
       Object.entries(genres).map(([key, label]) =>
         '<button class="chip" type="button" data-taste-genre="' + key + '" aria-pressed="' + draftGenres.has(key) + '">' + label + "</button>"
       ).join("") + '</div></fieldset><fieldset class="taste-titles"><legend>Что вам понравилось</legend>' +
-      '<p class="field-help">У выбранных названий появится оценка ' + maxRating + " из " + maxRating + '.</p><label class="dialog-search">' + icon("search") +
+      '<p class="field-help">У выбранных названий появится оценка ' + maxRating + " из " + maxRating + '. Прогресс сериалов сохранится.</p><label class="dialog-search">' + icon("search") +
       '<input id="taste-search" type="search" placeholder="Найти по названию" aria-label="Найти любимый фильм или сериал" autocomplete="off"></label>' +
       '<div id="taste-picks" class="taste-picks"></div></fieldset><div class="dialog-footer">' +
       '<span id="taste-count" class="field-help" role="status"></span>' +
@@ -678,7 +689,8 @@
     const seasons = info.seasons.map(group => '<option value="' + group.season + '"' +
       (group.season === season.season ? " selected" : "") + ">" + group.season + " · " +
       plural(group.entries.length, "серия", "серии", "серий") + "</option>").join("");
-    const summary = watched === null ? plural(total, "вышедшая серия", "вышедшие серии", "вышедших серий") : watched + " из " + total + " просмотрено";
+    const summary = item.status === "watched" && !item.progress ? "Прогресс не указан" :
+      watched === null ? plural(total, "вышедшая серия", "вышедшие серии", "вышедших серий") : watched + " из " + total + " просмотрено";
     return header + '<span class="episode-count">' + summary + "</span></div>" +
       (watched === null ? '<p class="field-help">Старая отметка превышает число вышедших серий. Выберите последнюю просмотренную.</p>' :
         '<progress class="episode-meter" aria-label="Прогресс просмотра" value="' + watched + '" max="' + total + '"></progress>') +
@@ -703,8 +715,9 @@
     if (!panel) return;
     const imdb = episodeId(title);
     const request = episodeData.refresh(imdb);
-    request?.then(() => {
+    if (request || entry(title.id).pendingCompletion) Promise.resolve(request).then(() => {
       if (episodeId(title) !== imdb) return;
+      resolveCompletion(title, imdb);
       const card = main.querySelector('[data-series="' + title.id + '"]');
       if (card) card.innerHTML = seriesNote(title);
       if (modal.open && panel.isConnected && detailId === title.id) updateEpisodePanel(panel, title);
@@ -743,6 +756,8 @@
       '<section class="modal-section"><div class="rating-heading"><h3>Ваша оценка</h3>' +
       (item.rating ? '<span class="rating-value">' + item.rating + ' <span>/ ' + maxRating + '</span></span>' : "") +
       '</div><div class="rating-options" role="group" aria-label="Оценка от 1 до ' + maxRating + '">' + rating + "</div>" +
+      (title.type === "series" && item.rating && !item.progress && !item.status ?
+        '<p class="field-help calendar-help">Оценка сохранена. Если вы посмотрели все вышедшие серии, выберите «Просмотрено».</p>' : "") +
       (item.rating ? '<div class="rating-reset"><button class="text-button" type="button" data-rate="0">Снять оценку</button></div>' : "") +
       "</section>" +
       '<details class="personal-note"' + (item.note ? ' open' : '') + '><summary>Моя заметка</summary><textarea maxlength="1000" id="personal-note" aria-label="Моя заметка" placeholder="Что запомнилось или почему стоит посмотреть">' +
@@ -880,25 +895,37 @@
   }
 
   function changeStatus(title, status) {
-    const item = entry(title.id);
-    const total = episodeData.forSeries(episodeId(title))?.episodes.length;
-    const progress = status === "watched" && total ? total : item.progress;
-    model.update(library, title.id, { status, progress });
+    const info = episodeData.forSeries(episodeId(title));
+    if (!model.setStatus(library, title, status, info)) {
+      announce("Серии ещё не вышли");
+      return;
+    }
+    if (detailId === title.id) detailSeason = 0;
+    if (undo?.id === title.id) undo = null;
     persist(status ? "Статус обновлён · " + statuses[status] : "Убрано из коллекции");
     render();
+  }
+
+  function resolveCompletion(title, imdb) {
+    if (episodeId(title) !== imdb || episodeData.offline(imdb)) return;
+    const item = model.resolveCompletion(library, title, episodeData.forSeries(imdb));
+    if (!item) return;
+    persist();
+    if (detailId === title.id) detailSeason = 0;
+    if (item.status !== "watched") {
+      render();
+      if (modal.open && detailId === title.id) openDetail(title.id);
+    }
   }
 
   function changeProgress(title, value, quick = false) {
     if (!title || title.type !== "series") return;
     const info = episodeData.forSeries(episodeId(title));
-    const total = info?.episodes.length;
-    if (!Number.isSafeInteger(value) || value < 0 || (total !== undefined && value > total) || value === entry(title.id).progress) return;
-    if (quick) undo = { name: title.title, id: title.id, progress: entry(title.id).progress, status: entry(title.id).status, value };
-    else undo = null;
-    const finished = value === total && info?.ended && !episodeData.nextRelease(info);
-    const status = finished ? "watched" : "watching";
+    const prior = entry(title.id);
+    const item = model.setProgress(library, title, value, info);
+    if (!item) return;
+    undo = quick ? { name: title.title, id: title.id, progress: prior.progress, status: prior.status, value, after: item.status } : null;
     detailSeason = info?.episodes[value - 1]?.season ?? 0;
-    model.update(library, title.id, { progress: value, status });
     releases.markRead(title.id, value);
     persist("Прогресс сохранён");
     render();
@@ -977,7 +1004,11 @@
       if (title && index === entry(title.id).progress + 1) changeProgress(title, index, true);
     },
     "undo-quick": () => {
-      if (!undo || entry(undo.id).progress !== undo.value) return announce("Прогресс уже изменился");
+      if (!undo || entry(undo.id).progress !== undo.value || entry(undo.id).status !== undo.after) {
+        undo = null;
+        refreshPremieres();
+        return announce("Прогресс уже изменился");
+      }
       model.update(library, undo.id, { status: undo.status, progress: undo.progress });
       undo = null;
       persist("Отметка отменена");
@@ -1026,7 +1057,7 @@
       library.genres = [...draftGenres];
       library.tasteUpdated = Date.now();
       for (const id of draftStars) {
-        model.update(library, id, { rating: maxRating, status: entry(id).status || "watched" });
+        model.rate(library, findTitle(id), maxRating);
       }
       persist("Подборка обновлена");
       modal.close();
@@ -1079,7 +1110,7 @@
       openDetail(detailId);
     } else if (data.rate !== undefined) {
       const rating = Number(data.rate);
-      model.update(library, detailId, { rating, status: entry(detailId).status || (rating ? "watched" : "") });
+      model.rate(library, findTitle(detailId), rating);
       persist(rating ? "Сохранена оценка " + rating + " из " + maxRating : "Оценка снята");
       render();
       openDetail(detailId);
@@ -1231,7 +1262,9 @@
     if (event.key === releases.key) { refreshPremieres(); return; }
     if (event.key !== model.storageKey || !event.newValue) return;
     try {
+      const progress = entry(detailId).progress;
       library = model.merge(library, model.validate(JSON.parse(event.newValue)));
+      if (progress !== entry(detailId).progress) detailSeason = 0;
       render();
       if (activeModal === "detail") openDetail(detailId);
       if (activeModal === "settings") openSettings();

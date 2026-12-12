@@ -5,6 +5,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.page-heading:has(.row-actions) { flex-wrap: wrap; }
 .page-controls { max-width: 100%; }
 .news-link, .favorites-link { position: relative; }
 .favorites-link { padding-inline: 11px; }

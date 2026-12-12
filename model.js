@@ -5,7 +5,7 @@
   const builtIn = new Map(titles.map((title) => [title.id, title]));
   const statuses = { watchlist: "Хочу посмотреть", watching: "Смотрю", watched: "Просмотрено" };
   const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, posterId: "", updated: 0,
-    alerts: "all", note: "", favorite: false };
+    alerts: "all", note: "", favorite: false, pendingCompletion: 0 };
   const dataVersion = 2;
   const maxRating = 10;
   const storageKey = "kinocompass:v" + dataVersion;
@@ -66,16 +66,22 @@
     for (const [id, rawEntry] of Object.entries(raw.entries)) {
       const title = builtIn.get(id) ?? custom.get(id);
       if (!title || !rawEntry || typeof rawEntry !== "object") continue;
-      const status = Object.hasOwn(statuses, rawEntry.status) ? rawEntry.status : "";
+      let status = Object.hasOwn(statuses, rawEntry.status) ? rawEntry.status : "";
       const rating = legacy ? boundedInt(rawEntry.rating, 0, 5) * 2 : boundedInt(rawEntry.rating, 0, maxRating);
       const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, Number.MAX_SAFE_INTEGER) : 0;
+      const pendingCompletion = title.type === "series" && status === "watched"
+        ? boundedInt(rawEntry.pendingCompletion, 0, Number.MAX_SAFE_INTEGER) : 0;
+      // Older versions marked a series complete on rating alone. Don't invent a viewing history.
+      if (title.type === "series" && !title.custom && status === "watched" && !progress && !pendingCompletion) {
+        status = "";
+      }
       const hidden = rawEntry.hidden === true;
       const posterId = title.custom && typeof rawEntry.posterId === "string" && /^tt\d{7,12}$/.test(rawEntry.posterId) ? rawEntry.posterId : "";
       const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);
       const alerts = ["seasons", "off"].includes(rawEntry.alerts) ? rawEntry.alerts : "all";
       const note = cleanText(rawEntry.note, 1000);
       const favorite = rawEntry.favorite === true;
-      library.entries[id] = { status, rating, progress, hidden, posterId, updated, alerts, note, favorite };
+      library.entries[id] = { status, rating, progress, hidden, posterId, updated, alerts, note, favorite, pendingCompletion };
     }
     return library;
   }
@@ -98,6 +104,46 @@
   function update(library, id, fields) {
     library.entries[id] = { ...entryDefaults, ...library.entries[id], ...fields, updated: Date.now() };
     return library.entries[id];
+  }
+
+  function rate(library, title, rating) {
+    if (!title || !Number.isInteger(rating) || rating < 0 || rating > maxRating) return;
+    const item = library.entries[title.id] ?? entryDefaults;
+    if (item.rating === rating) return;
+    const fields = { rating };
+    if (title.type === "movie" && rating && !item.status) fields.status = "watched";
+    return update(library, title.id, fields);
+  }
+
+  function setStatus(library, title, status, info, now = Date.now()) {
+    if (!title || (status !== "" && !Object.hasOwn(statuses, status))) return;
+    const fields = { status, pendingCompletion: 0 };
+    if (title.type === "series" && status === "watched") {
+      if (info && !info.episodes.length) return;
+      if (info) fields.progress = info.episodes.length;
+      // When the schedule is loading, remember the user's explicit cutoff, independently of edits to ratings.
+      if (!info?.verifiedAt || info.upcoming.some(e => e.at <= now)) fields.pendingCompletion = now;
+    }
+    return update(library, title.id, fields);
+  }
+
+  function resolveCompletion(library, title, info) {
+    const item = library.entries[title.id];
+    if (!item?.pendingCompletion || item.status !== "watched" || !info?.verifiedAt ||
+        info.verifiedAt < item.pendingCompletion || !info.episodes.length) return;
+    const progress = info.episodes.filter(e => e.at <= item.pendingCompletion).length;
+    return update(library, title.id, { progress, status: progress ? "watched" : "", pendingCompletion: 0 });
+  }
+
+  function setProgress(library, title, value, info) {
+    if (!title || title.type !== "series" || !Number.isSafeInteger(value) || value < 0) return;
+    const total = info?.episodes.length;
+    if (total !== undefined && value > total) return;
+    const finished = total && value === total && info.ended && !info.upcoming.some(e => e.at > Date.now());
+    const status = finished ? "watched" : "watching";
+    const item = library.entries[title.id] ?? entryDefaults;
+    if (value === item.progress && status === item.status && !item.pendingCompletion) return;
+    return update(library, title.id, { progress: value, status, pendingCompletion: 0 });
   }
 
   function normalize(value) {
@@ -174,6 +220,7 @@
 
   globalThis.KinoModel = {
     blank, validate, merge, update, entryDefaults, statuses, storageKey, legacyStorageKey, maxRating,
-    cleanCustom, boundedInt, normalize, search, recommendations, ratingWeight
+    cleanCustom, boundedInt, normalize, search, recommendations, ratingWeight,
+    rate, setStatus, resolveCompletion, setProgress
   };
 })();
