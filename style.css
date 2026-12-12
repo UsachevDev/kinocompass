@@ -791,19 +791,39 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
 .status-button:hover { background: #30303c; color: var(--text); }
 .status-button[aria-pressed="true"] { background: #38262d; border-color: #8b5355; color: var(--accent-text); }
 
-.rating-heading, .progress-row {
+.rating-heading, .episode-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 7px;
 }
-.rating-heading h3 { margin: 0; }
-.progress-row label { font-size: .91rem; font-weight: 800; }
-.stepper { display: flex; align-items: center; gap: 5px; }
-.stepper .icon-button:disabled { opacity: .45; }
-.stepper input { width: 59px; min-height: 36px; border: 1px solid #41404a; border-radius: 7px; background: #15151c; text-align: center; appearance: textfield; }
-.stepper input::-webkit-inner-spin-button { appearance: none; }
+.rating-heading h3, .episode-heading h3 { margin: 0; }
+.episode-count { color: #b6dacc; font-size: .85rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.episode-heading + .field-help { margin-top: 6px; }
+.episode-meter {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 8px 0 10px;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: #343640;
+  accent-color: #86cdb1;
+}
+.episode-meter::-webkit-progress-bar { background: #343640; }
+.episode-meter::-webkit-progress-value { border-radius: 6px; background: #86cdb1; }
+.episode-meter::-moz-progress-bar { border-radius: 6px; background: #86cdb1; }
+.episode-picker { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: end; gap: 8px; margin-top: 8px; }
+.episode-picker label { display: block; margin-bottom: 4px; color: var(--muted-bright); font-size: .76rem; font-weight: 750; }
+.episode-picker select { min-height: 39px; }
+.episode-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 11px; margin-top: 9px; }
+.episode-actions:empty { display: none; }
+.episode-actions .button { min-height: 38px; flex-wrap: wrap; }
+.episode-button-note { color: var(--muted-bright); font-size: .76rem; font-weight: 650; }
+.episode-date { margin-top: 7px; }
 .rating-options {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
@@ -934,7 +954,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .taste-trigger .icon { width: 15px; height: 15px; }
   .header-actions { grid-column: 2; grid-row: 1; gap: 5px; }
   .search { grid-column: 1 / -1; width: 100%; }
-  .search input, .dialog-search input, .custom-form input, .custom-form select, .poster-form-row input, .stepper input { font-size: 1rem; }
+  .search input, .dialog-search input, .custom-form input, .custom-form select, .poster-form-row input, .episode-picker select { font-size: 1rem; }
   .search kbd { display: none; }
   .toast:not(:empty) { bottom: max(67px, calc(62px + env(safe-area-inset-bottom))); }
 }
@@ -968,6 +988,7 @@ legend { margin-bottom: 9px; padding: 0; font-size: .91rem; font-weight: 800; }
   .rating-options { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .rating-choice { min-height: 44px; }
   .poster-form-row { flex-direction: column; }
+  .episode-picker { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
   .modal-close { top: 9px; right: 9px; }
   .section-heading .quiet-link { white-space: nowrap; }
 }

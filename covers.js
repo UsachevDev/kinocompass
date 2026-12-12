@@ -177,9 +177,14 @@
     return "art-personal " + artworks.get("@" + scene);
   }
 
-  function imageFor(title, customId = "", kind = "poster") {
+  function identifierFor(title, customId = "") {
     const id = title.custom ? customId : posterIds[title.id];
-    return idPattern.test(id) ? imageBase + kind + "/medium/" + id + "/img" : "";
+    return idPattern.test(id) ? id : "";
+  }
+
+  function imageFor(title, customId = "", kind = "poster") {
+    const id = identifierFor(title, customId);
+    return id ? imageBase + kind + "/medium/" + id + "/img" : "";
   }
 
   async function findPoster(title, query) {
@@ -210,5 +215,5 @@
     return unique.length === 1 ? unique[0] : "";
   }
 
-  globalThis.KinoCovers = { artworkFor, imageFor, findPoster };
+  globalThis.KinoCovers = { artworkFor, identifierFor, imageFor, findPoster };
 })();

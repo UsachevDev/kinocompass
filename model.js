@@ -37,7 +37,7 @@
       genres: Array.isArray(raw.genres) ? [...new Set(raw.genres.filter((genre) => Object.hasOwn(genres, genre)))].slice(0, 3) : [],
       summary: cleanText(raw.summary, 500),
       art: "",
-      episodes: type === "series" ? boundedInt(raw.episodes, 0, 9999) : 0,
+      episodes: type === "series" ? boundedInt(raw.episodes, 0, Number.MAX_SAFE_INTEGER) : 0,
       tones: [],
       aliases: "",
       priority: 0,
@@ -67,7 +67,7 @@
       if (!title || !rawEntry || typeof rawEntry !== "object") continue;
       const status = Object.hasOwn(statuses, rawEntry.status) ? rawEntry.status : "";
       const rating = legacy ? boundedInt(rawEntry.rating, 0, 5) * 2 : boundedInt(rawEntry.rating, 0, maxRating);
-      const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, title.episodes || 9999) : 0;
+      const progress = title.type === "series" ? boundedInt(rawEntry.progress, 0, Number.MAX_SAFE_INTEGER) : 0;
       const hidden = rawEntry.hidden === true;
       const posterId = title.custom && typeof rawEntry.posterId === "string" && /^tt\d{7,12}$/.test(rawEntry.posterId) ? rawEntry.posterId : "";
       const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);

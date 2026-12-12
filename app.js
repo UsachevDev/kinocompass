@@ -2,10 +2,12 @@
   "use strict";
 
   const { titles, genres } = globalThis.KinoCatalog;
-  const { artworkFor, imageFor, findPoster } = globalThis.KinoCovers;
+  const { artworkFor, identifierFor, imageFor, findPoster } = globalThis.KinoCovers;
+  const episodeData = globalThis.KinoEpisodes;
   const model = globalThis.KinoModel;
   const { statuses, maxRating } = model;
   const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
+  const episodeDates = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" });
   const pages = {
     discover: "Что посмотреть?",
     catalog: "Каталог",
@@ -35,6 +37,7 @@
   let showAll = false;
   let activeModal = "";
   let detailId = "";
+  let detailSeason = 0;
   let returnFocus = null;
   let draftGenres = new Set();
   let draftStars = new Set();
@@ -86,6 +89,27 @@
 
   function metadata(title, includeFormat = true) {
     return [includeFormat ? pronounceTitle(title) : "", title.year, genres[title.genres[0]]].filter(Boolean).join(" · ");
+  }
+
+  function episodeId(title) {
+    return title.type === "series" ? identifierFor(title, entry(title.id).posterId) : "";
+  }
+
+  function watchedEpisodes(title, item, total) {
+    if (item.progress <= total) return item.progress;
+    // Older catalogs could count both parts of a double episode separately.
+    if (total && !title.custom && item.status === "watched" && item.progress === title.episodes) return total;
+    return null;
+  }
+
+  function episodeCardText(title, item) {
+    if (title.type !== "series") return "";
+    const info = episodeData.forSeries(episodeId(title));
+    if (!info) return item.progress ? plural(item.progress, "серия", "серии", "серий") : "";
+    const total = info.episodes.length;
+    const watched = watchedEpisodes(title, item, total);
+    if (watched === null) return "Уточнить прогресс";
+    return watched ? watched + " из " + total + " серий" : total ? plural(total, "серия", "серии", "серий") : "Серии ещё не вышли";
   }
 
   function art(title, classes = "", kind = "poster") {
@@ -184,16 +208,14 @@
 
   function card(title, reason = "") {
     const item = entry(title.id);
-    const progress = title.type === "series" && item.progress
-      ? '<span>' + (title.episodes ? item.progress + " из " + title.episodes + " серий" : plural(item.progress, "серия", "серии", "серий")) + "</span>"
-      : "";
+    const note = reason || episodeCardText(title, item);
     return '<article class="card"><div class="card-image"><button class="poster-button" type="button" data-action="detail" data-id="' +
       title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + bookmark(title) + "</div>" +
       '<h3 id="name-' + title.id + '"><button class="title-button" type="button" data-action="detail" data-id="' + title.id + '">' +
       escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + metadata(title) +
       "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из ' + maxRating + '">' +
         icon("star") + item.rating + "/" + maxRating + "</span>" : "") +
-      '</div>' + (reason || progress ? '<div class="card-note">' + (reason ? escapeHtml(reason) : progress) + "</div>" : "") + "</article>";
+      '</div>' + (note ? '<div class="card-note">' + escapeHtml(note) + "</div>" : "") + "</article>";
   }
 
   function grid(items) {
@@ -342,11 +364,66 @@
     fillTastePicks();
   }
 
+  function undoEpisode(position, label = "Снять последнюю отметку") {
+    return '<button class="text-button" type="button" data-episode-position="' + position +
+      '" data-focus-key="undo-episode">' + label + "</button>";
+  }
+
+  function episodeProgressContent(title, item) {
+    const imdb = episodeId(title);
+    const info = episodeData.forSeries(imdb);
+    const header = '<div class="episode-heading"><h3>Серии</h3>';
+    if (!info) {
+      const count = item.progress ? '<span class="episode-count">Просмотрено ' + item.progress + '</span>' : "";
+      if (episodeData.isLoading(imdb)) return header + count + '</div><p class="field-help">Сверяем список вышедших серий…</p>';
+      return header + count + '</div><p class="field-help">Точное число вышедших серий пока неизвестно.</p>' +
+        '<div class="episode-actions"><button class="button button-outline" type="button" data-focus-key="next-episode" data-episode-position="' +
+        (item.progress + 1) + '">' + icon("check") + "Отметить серию</button>" +
+        (item.progress ? undoEpisode(item.progress - 1) : "") + "</div>";
+    }
+
+    const total = info.episodes.length;
+    const date = '<p class="episode-date field-help">Данные на ' + episodeDates.format(new Date(info.checked + "T00:00:00")) + "</p>";
+    if (!total) return header + '</div><p class="field-help">Серии ещё не вышли.</p>' + date;
+
+    const watched = watchedEpisodes(title, item, total);
+    const last = info.episodes[(watched ?? 0) - 1];
+    const season = info.seasons.find(group => group.season === (detailSeason || last?.season)) ?? info.seasons[0];
+    const next = watched === null ? null : info.episodes[watched];
+    const selected = last?.season === season.season ? last.index : 0;
+    const choices = season.entries.map(episode => '<option value="' + episode.index + '"' +
+      (episode.index === selected ? " selected" : "") + '>Серия ' + episode.number + "</option>").join("");
+    const seasons = info.seasons.map(group => '<option value="' + group.season + '"' +
+      (group.season === season.season ? " selected" : "") + ">" + group.season + " · " +
+      plural(group.entries.length, "серия", "серии", "серий") + "</option>").join("");
+    const summary = watched === null ? plural(total, "вышедшая серия", "вышедшие серии", "вышедших серий") : watched + " из " + total + " просмотрено";
+    return header + '<span class="episode-count">' + summary + "</span></div>" +
+      (watched === null ? '<p class="field-help">Старая отметка превышает число вышедших серий. Выберите последнюю просмотренную.</p>' :
+        '<progress class="episode-meter" aria-label="Прогресс просмотра" value="' + watched + '" max="' + total + '"></progress>') +
+      '<div class="episode-picker"><div><label for="episode-season">Сезон</label><div class="select-wrap"><select id="episode-season" data-focus-key="episode-season">' +
+      seasons + '</select></div></div><div><label for="episode-choice">Последняя просмотренная серия</label><div class="select-wrap"><select id="episode-choice" data-focus-key="episode-choice">' +
+      '<option value="" disabled' + (!selected ? " selected" : "") + ">Выберите серию</option>" + choices + "</select></div></div></div>" +
+      '<div class="episode-actions">' + (next ? '<button class="button button-outline" type="button" data-episode-position="' + next.index +
+      '" data-focus-key="next-episode" aria-label="Отметить следующую серию · сезон ' + next.season + ', серия ' + next.number + '">' + icon("check") +
+      'Отметить следующую <span class="episode-button-note">Сезон ' + next.season + ' · серия ' + next.number + "</span></button>" : "") +
+      (watched === null ? undoEpisode(0, "Сбросить старую отметку") : watched ? undoEpisode(watched - 1) : "") + "</div>" + date;
+  }
+
+  function updateEpisodePanel(panel, title) {
+    const focus = panel.contains(document.activeElement) ? document.activeElement.dataset.focusKey : "";
+    panel.innerHTML = episodeProgressContent(title, entry(title.id));
+    if (focus) panel.querySelector('[data-focus-key="' + CSS.escape(focus) + '"]')?.focus({ preventScroll: true });
+  }
+
   function openDetail(id) {
     const title = findTitle(id);
     if (!title) return;
+    if (detailId !== id) detailSeason = 0;
     detailId = id;
     const item = entry(id);
+    const imdb = episodeId(title);
+    const initialTotal = episodeData.forSeries(imdb)?.episodes.length;
+    const request = episodeData.refresh(imdb);
     const options = Object.entries(statuses).map(([status, label]) =>
       '<button class="status-button" type="button" data-status="' + status + '" data-focus-key="' + status +
       '" aria-pressed="' + (item.status === status) + '">' + icon(statusIcons[status]) + label + "</button>"
@@ -355,16 +432,6 @@
       '<button type="button" class="rating-choice" data-rate="' + value + '" data-focus-key="rate-' + value +
       '" aria-pressed="' + (value === item.rating) + '" aria-label="' + value + " из " + maxRating + '">' + value + "</button>"
     ).join("");
-    let progress = "";
-    if (title.type === "series" && ["watching", "watched"].includes(item.status)) {
-      progress = '<section class="modal-section"><form id="progress-form" class="progress-row"><div><label for="episode-count">Просмотрено серий</label>' +
-        (title.episodes ? '<p class="field-help">Всего ' + title.episodes + "</p>" : "") +
-        '</div><div class="stepper"><button class="icon-button" type="button" data-progress="-1" data-focus-key="minus" aria-label="Минус одна серия"' +
-        (item.progress === 0 ? " disabled" : "") + ">" + icon("minus") + '</button><input id="episode-count" type="number" min="0" max="' +
-        (title.episodes || 9999) + '" value="' + item.progress + '" data-focus-key="episodes" required>' +
-        '<button class="icon-button" type="button" data-progress="1" data-focus-key="plus" aria-label="Плюс одна серия"' +
-        (item.progress === (title.episodes || 9999) ? " disabled" : "") + ">" + icon("plus") + "</button></div></form></section>";
-    }
     const reason = model.recommendations([title], library)[0]?.reason;
     openModal("detail", '<header class="detail-heading">' + art(title, "detail-art") +
       '<div><p class="detail-format">' + [pronounceTitle(title), title.year].filter(Boolean).join(" · ") +
@@ -375,7 +442,8 @@
       (title.summary ? '<p class="detail-summary">' + escapeHtml(title.summary) + "</p>" : "") +
       (reason ? '<p class="detail-reason">' + icon("spark") + escapeHtml(reason) + "</p>" : "") +
       '<section class="modal-section"><h3>Статус просмотра</h3><div class="status-choices" role="group" aria-label="Статус просмотра">' +
-      options + "</div></section>" + progress +
+      options + "</div></section>" +
+      (title.type === "series" ? '<section class="modal-section" id="episode-progress" aria-label="Прогресс по сериям">' + episodeProgressContent(title, item) + "</section>" : "") +
       '<section class="modal-section"><div class="rating-heading"><h3>Ваша оценка</h3>' +
       (item.rating ? '<span class="rating-value">' + item.rating + ' <span>/ ' + maxRating + '</span></span>' : "") +
       '</div><div class="rating-options" role="group" aria-label="Оценка от 1 до ' + maxRating + '">' + rating + "</div>" +
@@ -386,6 +454,12 @@
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
       (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
         icon("hide") + (item.hidden ? "Вернуть в подборку" : "Скрыть из подборки") + "</button>") + "</div></div>");
+    const panel = modal.querySelector("#episode-progress");
+    request?.then(() => {
+      if (!modal.open || detailId !== id || !panel?.isConnected || episodeId(title) !== imdb) return;
+      if (initialTotal !== episodeData.forSeries(imdb)?.episodes.length) render();
+      updateEpisodePanel(panel, title);
+    });
   }
 
   function customPosterForm(title, item) {
@@ -457,20 +531,26 @@
       '<ul class="hidden-list">' + hidden.map((title) => '<li><span>' + escapeHtml(title.title) +
         '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
         '">Вернуть</button></li>').join("") + "</ul></section>" : "") +
-      '<p class="settings-source">Источник постеров <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a></p></div>');
+      '<p class="settings-source">Постеры <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a> · ' +
+      'Серии <a href="https://www.tvmaze.com/api" target="_blank" rel="noopener noreferrer">TVmaze</a></p></div>');
   }
 
   function changeStatus(title, status) {
     const item = entry(title.id);
-    const progress = status === "watched" && title.episodes ? title.episodes : item.progress;
+    const total = episodeData.forSeries(episodeId(title))?.episodes.length;
+    const progress = status === "watched" && total ? total : item.progress;
     model.update(library, title.id, { status, progress });
     persist(status ? "Статус обновлён · " + statuses[status] : "Убрано из коллекции");
     render();
   }
 
   function changeProgress(title, value) {
-    if (!Number.isInteger(value) || value < 0 || value > (title.episodes || 9999) || value === entry(title.id).progress) return;
-    const status = title.episodes && value === title.episodes ? "watched" : "watching";
+    if (!title || title.type !== "series") return;
+    const info = episodeData.forSeries(episodeId(title));
+    const total = info?.episodes.length;
+    if (!Number.isSafeInteger(value) || value < 0 || (total !== undefined && value > total) || value === entry(title.id).progress) return;
+    const status = total && value === total ? "watched" : "watching";
+    detailSeason = info?.episodes[value - 1]?.season ?? 0;
     model.update(library, title.id, { progress: value, status });
     persist("Прогресс сохранён");
     render();
@@ -583,8 +663,8 @@
       render();
       openDetail(detailId);
       if (!rating) modal.querySelector('[data-rate="1"]').focus({ preventScroll: true });
-    } else if (data.progress) {
-      changeProgress(findTitle(detailId), entry(detailId).progress + Number(data.progress));
+    } else if (data.episodePosition !== undefined) {
+      changeProgress(findTitle(detailId), Number(data.episodePosition));
     } else if (data.restore) {
       model.update(library, data.restore, { hidden: false });
       persist("Возвращено в подборку");
@@ -611,8 +691,12 @@
       render();
       document.querySelector("#genre-select")?.focus({ preventScroll: true });
     }
-    if (event.target.id === "episode-count" && event.target.reportValidity()) {
-      changeProgress(findTitle(detailId), event.target.valueAsNumber);
+    if (event.target.id === "episode-season") {
+      detailSeason = Number(event.target.value);
+      updateEpisodePanel(document.querySelector("#episode-progress"), findTitle(detailId));
+    }
+    if (event.target.id === "episode-choice" && event.target.value) {
+      changeProgress(findTitle(detailId), Number(event.target.value));
     }
   });
 
@@ -625,11 +709,6 @@
     if (event.target.id === "search-form") {
       event.preventDefault();
       navigate("catalog", { keepQuery: true, focus: true });
-    }
-    if (event.target.id === "progress-form") {
-      event.preventDefault();
-      const input = event.target.querySelector("#episode-count");
-      if (input.reportValidity()) changeProgress(findTitle(detailId), input.valueAsNumber);
     }
     if (event.target.id !== "custom-form") return;
     event.preventDefault();
