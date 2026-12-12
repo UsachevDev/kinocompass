@@ -8,6 +8,8 @@
   const { statuses, maxRating } = model;
   const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
   const episodeDates = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" });
+  const releaseDates = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+  const releaseTimes = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
   const pages = {
     discover: "Что посмотреть?",
     catalog: "Каталог",
@@ -112,6 +114,81 @@
     return watched ? watched + " из " + total + " серий" : total ? plural(total, "серия", "серии", "серий") : "Серии ещё не вышли";
   }
 
+  function releaseDate(event, compact) {
+    const today = episodeData.dateKey();
+    const day = event.timed ? episodeData.dateKey(event.at) : event.day;
+    const date = new Date(day + "T00:00:00");
+    const days = (Date.parse(day) - Date.parse(today)) / 86400000;
+    const relative = days === 0 ? "Сегодня" : days === 1 ? "Завтра" :
+      days > 1 && days <= 7 ? "Через " + plural(days, "день", "дня", "дней") : "";
+    const year = day.slice(0, 4) === today.slice(0, 4) ? "" : " " + day.slice(0, 4);
+    const time = event.timed ? ", " + releaseTimes.format(event.at) : "";
+    const datetime = event.timed ? new Date(event.at).toISOString() : day;
+    const hint = !compact && relative ? ' <span class="release-relative">' + relative + '</span>' : "";
+    return '<time datetime="' + datetime + '">' + releaseDates.format(date) + year + time + '</time>' + hint;
+  }
+
+  function schedule(title, compact = false) {
+    const imdb = episodeId(title);
+    const info = episodeData.forSeries(imdb);
+    const next = episodeData.nextRelease(info);
+    let label = "";
+    let detail = "";
+    if (next) {
+      label = next.number === 1 ? "Премьера " + next.season + "-го сезона" :
+        "Сезон " + next.season + " · серия " + next.number;
+      detail = releaseDate(next, compact);
+    } else if (info?.ended) {
+      label = "Сериал завершён";
+    } else if (info?.upcoming.length) {
+      label = "Расписание требует обновления";
+    } else if (info?.nextSeason) {
+      label = "Сезон " + info.nextSeason;
+      detail = "Дата премьеры пока неизвестна";
+    } else if (info) {
+      label = "Дата следующей серии пока неизвестна";
+    } else if (episodeData.isLoading(imdb)) {
+      label = "Проверяем расписание…";
+    } else {
+      label = "Расписание недоступно";
+    }
+    return '<div class="release' + (next ? ' release-dated' : '') + '">' +
+      icon(info?.ended && !next ? "seen" : "calendar") + '<div class="release-copy"><span class="release-title">' +
+      label + '</span>' + (detail ? '<span class="release-detail">' + detail + '</span>' : '') + '</div></div>';
+  }
+
+  function seriesNote(title) {
+    const item = entry(title.id);
+    const note = episodeCardText(title, item);
+    const tracked = item.status === "watching" || item.status === "watched";
+    return (note ? '<div class="card-note">' + escapeHtml(note) + "</div>" : "") +
+      (tracked ? schedule(title, true) : "");
+  }
+
+  function refreshCard(node) {
+    const title = findTitle(node.dataset.series);
+    if (!node.isConnected || !title) return;
+    const imdb = episodeId(title);
+    const request = episodeData.refresh(imdb);
+    const update = () => {
+      if (node.isConnected) node.innerHTML = seriesNote(title);
+    };
+    if (request && !episodeData.forSeries(imdb)) update();
+    request?.then(update);
+  }
+
+  const visibleSeries = new Set();
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !target.isConnected) {
+        visibleSeries.delete(target);
+      } else {
+        visibleSeries.add(target);
+        refreshCard(target);
+      }
+    }
+  });
+
   function art(title, classes = "", kind = "poster") {
     const artwork = artworkFor(title);
     const caption = artwork.startsWith("art-personal ")
@@ -208,14 +285,17 @@
 
   function card(title, reason = "") {
     const item = entry(title.id);
-    const note = reason || episodeCardText(title, item);
+    const tracked = item.status === "watching" || item.status === "watched";
+    const note = reason ? '<div class="card-note">' + escapeHtml(reason) + '</div>' :
+      title.type === "series" ? '<div data-series="' + title.id + '"' + (tracked ? " data-tracked" : "") + '>' +
+      seriesNote(title) + '</div>' : "";
     return '<article class="card"><div class="card-image"><button class="poster-button" type="button" data-action="detail" data-id="' +
       title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + bookmark(title) + "</div>" +
       '<h3 id="name-' + title.id + '"><button class="title-button" type="button" data-action="detail" data-id="' + title.id + '">' +
       escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + metadata(title) +
       "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из ' + maxRating + '">' +
         icon("star") + item.rating + "/" + maxRating + "</span>" : "") +
-      '</div>' + (note ? '<div class="card-note">' + escapeHtml(note) + "</div>" : "") + "</article>";
+      '</div>' + note + "</article>";
   }
 
   function grid(items) {
@@ -287,7 +367,7 @@
     const filtered = saved.filter(matches);
     const descriptions = {
       watchlist: "Ваши фильмы и сериалы на будущее.",
-      watching: "Отмечайте просмотренные серии в карточке сериала.",
+      watching: "Здесь видны ваш прогресс и даты ближайших премьер.",
       watched: "Оценки отсюда помогают уточнить подборку."
     };
     return heading(pages[view], descriptions[view], addButton()) +
@@ -310,7 +390,10 @@
       return totals;
     }, {});
     document.querySelectorAll("[data-count]").forEach((node) => { node.textContent = counts[node.dataset.count] || ""; });
+    observer.disconnect();
+    visibleSeries.clear();
     main.innerHTML = view === "discover" ? discover() : view === "catalog" ? catalog() : collection();
+    main.querySelectorAll("[data-tracked]").forEach(node => observer.observe(node));
   }
 
   function openModal(kind, contents) {
@@ -377,14 +460,19 @@
       const count = item.progress ? '<span class="episode-count">Просмотрено ' + item.progress + '</span>' : "";
       if (episodeData.isLoading(imdb)) return header + count + '</div><p class="field-help">Сверяем список вышедших серий…</p>';
       return header + count + '</div><p class="field-help">Точное число вышедших серий пока неизвестно.</p>' +
+        '<p class="field-help">' + (imdb ? "Расписание временно недоступно." : "Найдите постер по ссылке на IMDb, чтобы подключить расписание.") + '</p>' +
         '<div class="episode-actions"><button class="button button-outline" type="button" data-focus-key="next-episode" data-episode-position="' +
         (item.progress + 1) + '">' + icon("check") + "Отметить серию</button>" +
         (item.progress ? undoEpisode(item.progress - 1) : "") + "</div>";
     }
 
     const total = info.episodes.length;
-    const date = '<p class="episode-date field-help">Данные на ' + episodeDates.format(new Date(info.checked + "T00:00:00")) + "</p>";
-    if (!total) return header + '</div><p class="field-help">Серии ещё не вышли.</p>' + date;
+    const dated = episodeData.nextRelease(info)?.timed;
+    const date = '<p class="episode-date field-help">' +
+      (episodeData.offline(imdb) ? 'Не удалось обновить расписание. ' : '') +
+      'Данные на ' + episodeDates.format(new Date(info.checked + "T00:00:00")) +
+      (dated ? " · Время указано для вашего часового пояса" : "") + "</p>";
+    if (!total) return header + '</div><p class="field-help">Серии ещё не вышли.</p>' + schedule(title) + date;
 
     const watched = watchedEpisodes(title, item, total);
     const last = info.episodes[(watched ?? 0) - 1];
@@ -400,6 +488,7 @@
     return header + '<span class="episode-count">' + summary + "</span></div>" +
       (watched === null ? '<p class="field-help">Старая отметка превышает число вышедших серий. Выберите последнюю просмотренную.</p>' :
         '<progress class="episode-meter" aria-label="Прогресс просмотра" value="' + watched + '" max="' + total + '"></progress>') +
+      schedule(title) +
       '<div class="episode-picker"><div><label for="episode-season">Сезон</label><div class="select-wrap"><select id="episode-season" data-focus-key="episode-season">' +
       seasons + '</select></div></div><div><label for="episode-choice">Последняя просмотренная серия</label><div class="select-wrap"><select id="episode-choice" data-focus-key="episode-choice">' +
       '<option value="" disabled' + (!selected ? " selected" : "") + ">Выберите серию</option>" + choices + "</select></div></div></div>" +
@@ -415,15 +504,26 @@
     if (focus) panel.querySelector('[data-focus-key="' + CSS.escape(focus) + '"]')?.focus({ preventScroll: true });
   }
 
+  function refreshDetail(title) {
+    const panel = modal.querySelector("#episode-progress");
+    if (!panel) return;
+    const imdb = episodeId(title);
+    const request = episodeData.refresh(imdb);
+    request?.then(() => {
+      if (episodeId(title) !== imdb) return;
+      const card = main.querySelector('[data-series="' + title.id + '"]');
+      if (card) card.innerHTML = seriesNote(title);
+      if (modal.open && panel.isConnected && detailId === title.id) updateEpisodePanel(panel, title);
+    });
+    if (request && (!episodeData.forSeries(imdb) || panel.querySelector("time"))) updateEpisodePanel(panel, title);
+  }
+
   function openDetail(id) {
     const title = findTitle(id);
     if (!title) return;
     if (detailId !== id) detailSeason = 0;
     detailId = id;
     const item = entry(id);
-    const imdb = episodeId(title);
-    const initialTotal = episodeData.forSeries(imdb)?.episodes.length;
-    const request = episodeData.refresh(imdb);
     const options = Object.entries(statuses).map(([status, label]) =>
       '<button class="status-button" type="button" data-status="' + status + '" data-focus-key="' + status +
       '" aria-pressed="' + (item.status === status) + '">' + icon(statusIcons[status]) + label + "</button>"
@@ -454,12 +554,7 @@
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
       (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
         icon("hide") + (item.hidden ? "Вернуть в подборку" : "Скрыть из подборки") + "</button>") + "</div></div>");
-    const panel = modal.querySelector("#episode-progress");
-    request?.then(() => {
-      if (!modal.open || detailId !== id || !panel?.isConnected || episodeId(title) !== imdb) return;
-      if (initialTotal !== episodeData.forSeries(imdb)?.episodes.length) render();
-      updateEpisodePanel(panel, title);
-    });
+    refreshDetail(title);
   }
 
   function customPosterForm(title, item) {
@@ -532,7 +627,7 @@
         '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
         '">Вернуть</button></li>').join("") + "</ul></section>" : "") +
       '<p class="settings-source">Постеры <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a> · ' +
-      'Серии <a href="https://www.tvmaze.com/api" target="_blank" rel="noopener noreferrer">TVmaze</a></p></div>');
+      'Серии и расписание <a href="https://www.tvmaze.com/api" target="_blank" rel="noopener noreferrer">TVmaze</a></p></div>');
   }
 
   function changeStatus(title, status) {
@@ -549,7 +644,8 @@
     const info = episodeData.forSeries(episodeId(title));
     const total = info?.episodes.length;
     if (!Number.isSafeInteger(value) || value < 0 || (total !== undefined && value > total) || value === entry(title.id).progress) return;
-    const status = total && value === total ? "watched" : "watching";
+    const finished = value === total && info?.ended && !episodeData.nextRelease(info);
+    const status = finished ? "watched" : "watching";
     detailSeason = info?.episodes[value - 1]?.season ?? 0;
     model.update(library, title.id, { progress: value, status });
     persist("Прогресс сохранён");
@@ -808,5 +904,17 @@
     }
   }, true);
 
+  function refreshSchedules() {
+    if (document.hidden) return;
+    if (modal.open && activeModal === "detail") {
+      const title = findTitle(detailId);
+      if (title) refreshDetail(title);
+    }
+    visibleSeries.forEach(refreshCard);
+  }
+
+  document.addEventListener("visibilitychange", refreshSchedules);
+  window.addEventListener("online", refreshSchedules);
+  setInterval(refreshSchedules, 60_000);
   render();
 })();

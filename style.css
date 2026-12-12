@@ -656,6 +656,37 @@ img { display: block; max-width: 100%; }
 }
 .card-rating .icon { width: 12px; height: 12px; fill: currentColor; }
 .card-note { margin-top: 5px; font-size: .76rem; color: #b6dacc; line-height: 1.4; overflow-wrap: anywhere; }
+.release {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  line-height: 1.45;
+  color: var(--muted-bright);
+  font-size: .76rem;
+}
+.release .icon { width: 15px; height: 15px; margin-top: 1px; }
+.release-copy { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.release-title { font-weight: 700; }
+.release-detail { color: var(--muted); }
+.release-dated .release-title { color: var(--text); }
+.release-dated .icon, .release-dated time { color: var(--accent-text); }
+.release-dated time { font-weight: 800; }
+.release-relative { display: inline-block; margin-left: 9px; color: var(--muted-bright); font-weight: 600; }
+#episode-progress .release {
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #373742;
+  border-radius: 10px;
+  background: #23232c;
+  font-size: .84rem;
+}
+#episode-progress .release .icon { width: 19px; height: 19px; margin: 0; }
+#episode-progress .release-dated { background: #302328; border-color: #56383d; }
+#episode-progress .release-copy { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 12px; }
+#episode-progress .release-detail { color: var(--muted-bright); }
 .more { display: flex; justify-content: center; margin-top: 25px; }
 
 .empty {
