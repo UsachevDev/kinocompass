@@ -932,6 +932,14 @@
     "check-now": () => { checkReleases(true); refreshPremieres(); },
     desktop: async button => {
       button.disabled = true;
+      const output = modal.querySelector("#alert-result");
+      const waiting = releases.permission() === "default";
+      if (waiting) output.textContent = "Ждём разрешения браузера. Выберите «Разрешить», если появился запрос.";
+      const fallback = setTimeout(() => {
+        if (!button.isConnected) return;
+        output.textContent = "Браузер не ответил. Проверьте разрешения сайта или повторите попытку. Новые выпуски по-прежнему видны в «Премьерах».";
+        button.disabled = false;
+      }, 12000);
       try {
         const wanted = !(releases.read().desktop && releases.permission() === "granted");
         const enabled = await releases.desktop(wanted);
@@ -941,7 +949,9 @@
           wanted ? "Разрешение не получено." : "Уведомления браузера выключены.";
       } catch {
         button.disabled = false;
-        if (button.isConnected) modal.querySelector("#alert-result").textContent = "Не удалось изменить настройку. Проверьте разрешения браузера.";
+        if (button.isConnected) output.textContent = "Не удалось изменить настройку. Проверьте разрешения браузера.";
+      } finally {
+        clearTimeout(fallback);
       }
     },
     "test-alert": async () => {
