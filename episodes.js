@@ -124,14 +124,26 @@
     const now = Date.now();
     const data = summarize(show, now);
     if (!data.released.length && forSeries(imdb)?.episodes.length) return null;
-    return { maze, info: organize(data, dateKey(now)) };
+    const info = organize(data, dateKey(now));
+    const aired = new Map();
+    for (const row of show._embedded.episodes) {
+      const at = airTime(row);
+      if (regular(row) && at <= now) aired.set(row.season + "/" + row.number, {
+        at, runtime: validNumber(row.runtime) ? row.runtime : null
+      });
+    }
+    for (const episode of info.episodes) {
+      Object.assign(episode, aired.get(episode.season + "/" + episode.number));
+    }
+    info.verifiedAt = now;
+    return { maze, info };
   }
 
-  function refresh(imdb) {
+  function refresh(imdb, force = false) {
     if (!/^tt\d{7,12}$/.test(imdb)) return null;
     if (pending.has(imdb)) return pending.get(imdb);
     const previous = refreshed.get(imdb);
-    if (previous?.until > Date.now()) return null;
+    if (previous?.until > Date.now() && !force) return null;
 
     const request = load(imdb).catch(() => null).then(result => {
       const now = Date.now();

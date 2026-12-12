@@ -4,6 +4,7 @@
   const { titles, genres } = globalThis.KinoCatalog;
   const { artworkFor, identifierFor, imageFor, findPoster } = globalThis.KinoCovers;
   const episodeData = globalThis.KinoEpisodes;
+  const releases = globalThis.KinoReleases;
   const model = globalThis.KinoModel;
   const { statuses, maxRating } = model;
   const ratingValues = Array.from({ length: maxRating }, (_, index) => index + 1);
@@ -15,7 +16,9 @@
     catalog: "Каталог",
     watchlist: "Хочу посмотреть",
     watching: "Смотрю",
-    watched: "Просмотрено"
+    watched: "Просмотрено",
+    releases: "Премьеры",
+    favorites: "Избранное"
   };
   const formats = { all: "Всё", movie: "Фильмы", series: "Сериалы" };
   const statusIcons = { watchlist: "bookmark", watching: "play", watched: "seen" };
@@ -37,6 +40,12 @@
   let genre = "all";
   let query = "";
   let showAll = false;
+  let sort = "recent";
+  let lastPick = "";
+  let undo = null;
+  const checks = new Map();
+  let lastChecked = 0;
+  let checkTimer;
   let activeModal = "";
   let detailId = "";
   let detailSeason = 0;
@@ -235,6 +244,7 @@
       searchInput.value = "";
     }
     if (next !== view || !keepQuery) {
+      sort = "recent";
       genre = "all";
       format = "all";
       showAll = false;
@@ -362,26 +372,208 @@
   }
 
   function collection() {
-    const saved = allTitles().filter((title) => entry(title.id).status === view);
-    saved.sort((a, b) => entry(b.id).updated - entry(a.id).updated);
+    const saved = allTitles().filter(inCollection);
+    saved.sort((a, b) => {
+      if (sort === "title") return a.title.localeCompare(b.title, "ru");
+      if (sort === "rating") return entry(b.id).rating - entry(a.id).rating;
+      if (sort === "year") return b.year - a.year;
+      return entry(b.id).updated - entry(a.id).updated;
+    });
     const filtered = saved.filter(matches);
     const descriptions = {
       watchlist: "Ваши фильмы и сериалы на будущее.",
       watching: "Здесь видны ваш прогресс и даты ближайших премьер.",
-      watched: "Оценки отсюда помогают уточнить подборку."
+      watched: "Оценки отсюда помогают уточнить подборку.",
+      favorites: "Любимые фильмы и сериалы из всех списков."
     };
-    return heading(pages[view], descriptions[view], addButton()) +
+    const extra = view === "watching" ? '<a href="#releases" data-view="releases" class="button button-outline">' + icon("calendar") + 'Премьеры и новые серии</a>' :
+      view === "watched" ? '<button class="button button-outline" data-action="stats">' + icon("star") + 'Статистика</button>' :
+      filtered.length ? '<button class="button button-outline" data-action="random">' + icon("shuffle") + 'Выбрать за меня</button>' : "";
+    const sorting = '<div class="select-wrap"><select id="sort" aria-label="Сортировка">' +
+      Object.entries({ recent: "Сначала недавние", title: "По названию", rating: "По моей оценке", year: "По году выхода" })
+        .map(([key, name]) => '<option value="' + key + '"' + (sort === key ? " selected" : "") + ">" + name + "</option>").join("") + "</select></div>";
+    return heading(pages[view], descriptions[view], '<div class="row-actions">' + extra + (view === "favorites" ? "" : addButton()) + '</div>') +
       (saved.length ? '<section class="shelf catalog-shelf" aria-label="Фильмы и сериалы"><div class="catalog-controls">' +
-        formatSwitch() + '</div><p class="result-count">' + plural(filtered.length, "название", "названия", "названий") + "</p>" +
+        formatSwitch() + sorting + '</div><p class="result-count">' + plural(filtered.length, "название", "названия", "названий") + "</p>" +
         (filtered.length ? grid(filtered.map((title) => ({ title }))) : empty("film", "Пока пусто", "В этом формате у вас ещё нет записей.")) + "</section>"
-      : empty(statusIcons[view], "Здесь пока пусто",
-        view === "watchlist" ? "Нажмите «В список» в подборке или добавьте своё название." : "Откройте карточку фильма или сериала и выберите нужный статус.",
+      : empty(statusIcons[view] || "heart", "Здесь пока пусто",
+        view === "favorites" ? "Нажмите на сердце в карточке фильма или сериала." :
+          view === "watchlist" ? "Нажмите «В список» в подборке или добавьте своё название." : "Откройте карточку фильма или сериала и выберите нужный статус.",
         '<a class="button button-primary" href="#discover" data-view="discover">' + icon("compass") + "Открыть подборку</a>"));
+  }
+
+  function inCollection(title) {
+    return view === "favorites" ? entry(title.id).favorite : entry(title.id).status === view;
+  }
+
+  function watching() {
+    return allTitles().filter(title => title.type === "series" && entry(title.id).status === "watching");
+  }
+
+  function badge() {
+    const count = releases.group(releases.read().events.filter(e => !e.read)).length;
+    const node = document.querySelector("#unread");
+    node.hidden = !count;
+    node.textContent = count > 99 ? "99+" : String(count);
+    node.parentElement.setAttribute("aria-label", "Премьеры и уведомления" + (count ? " · новых " + count : ""));
+  }
+
+  function refreshPremieres() {
+    badge();
+    if (view !== "releases") return;
+    const key = main.contains(document.activeElement) && document.activeElement.dataset.focusKey;
+    main.innerHTML = premieres();
+    if (key) main.querySelector('[data-focus-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });
+  }
+
+  async function checkShow(title, imdb, request) {
+    await request;
+    const info = episodeData.forSeries(imdb);
+    if (!info?.verifiedAt || episodeData.offline(imdb)) return;
+    const capture = () => releases.record(title.id, imdb, info, entry(title.id).progress);
+    const fresh = navigator.locks ? await navigator.locks.request("kinocompass-releases", capture) : capture();
+    if (fresh.length) {
+      const groups = releases.group(fresh);
+      const text = groups.length === 1 ? releases.describe(groups[0]) :
+        "Вышли новые серии · " + fresh.length;
+      announce(title.title + " · " + text);
+      releases.notify(title.title, text, fresh.at(-1).uid).catch(() =>
+        announce("Браузер не показал уведомление. Выпуск сохранён в «Премьерах»."));
+    }
+    lastChecked = Math.max(lastChecked, info.verifiedAt);
+  }
+
+  function checkReleases(force = false) {
+    const shows = watching();
+    releases.synchronize(shows.map(title => ({
+      id: title.id, imdb: episodeId(title), alerts: entry(title.id).alerts
+    })));
+    badge();
+    for (const title of shows) {
+      const imdb = episodeId(title);
+      if (!imdb || checks.has(imdb)) continue;
+      const request = episodeData.refresh(imdb, force);
+      if (!request) continue;
+      const task = checkShow(title, imdb, request).catch(() => {
+        announce("Не удалось обновить уведомления. Проверим ещё раз позже.");
+      }).finally(() => {
+        checks.delete(imdb);
+        const card = main.querySelector('[data-series="' + title.id + '"]');
+        if (card && entry(title.id).status === "watching") card.innerHTML = seriesNote(title);
+        if (detailId === title.id && modal.open && episodeId(title) === imdb) {
+          const panel = modal.querySelector("#episode-progress");
+          if (panel) updateEpisodePanel(panel, title);
+        }
+        clearTimeout(checkTimer);
+        checkTimer = setTimeout(refreshPremieres, 120);
+      });
+      checks.set(imdb, task);
+    }
+  }
+
+  function upcoming(shows = watching()) {
+    const now = Date.now();
+    const entries = [];
+    for (const title of shows) {
+      const imdb = episodeId(title);
+      const info = episodeData.forSeries(imdb);
+      for (const event of info?.upcoming ?? []) {
+        if (event.at <= now || (!event.timed && event.day < episodeData.dateKey(now))) continue;
+        entries.push({ ...event, imdb, id: title.id, title: title.title });
+      }
+    }
+    return entries.sort((a, b) => a.at - b.at || a.number - b.number);
+  }
+
+  function releaseRow(title, info, action = "", style = "") {
+    return '<div class="premiere-row ' + style + '"><button type="button" class="premiere-title" data-action="detail" data-id="' +
+      title.id + '">' + art(title, "mini-poster") + '<span>' + escapeHtml(title.title) + '</span></button>' +
+      '<div class="premiere-info">' + info + '</div>' + action + '</div>';
+  }
+
+  function releaseSection(name, rows, action = "") {
+    return rows ? '<section class="premiere-section"><div class="section-heading"><h2>' + name + '</h2>' +
+      action + '</div><div class="premiere-list">' + rows + '</div></section>' : "";
+  }
+
+  function premieres() {
+    const shows = watching();
+    const state = releases.read();
+    const history = releases.group(state.events);
+    const unread = history.filter(group => group.some(e => !e.read));
+    const events = upcoming(shows);
+    const failures = shows.filter(t => episodeData.offline(episodeId(t))).length;
+    const followed = shows.filter(t => state.tracking[t.id]).length;
+    const controls = '<div class="row-actions"><button class="button button-outline" data-action="check-now" data-focus-key="refresh"' +
+      (checks.size ? " disabled" : "") + '>' + (checks.size ? "Проверяем…" : "Обновить") + '</button>' +
+      '<button class="button button-primary" data-action="alerts" data-focus-key="alerts">' + icon("bell") + 'Уведомления</button></div>';
+    const head = heading("Премьеры", "Новые серии и расписание из списка «Смотрю».", controls);
+    if (!shows.length) return head + empty("calendar", "Добавьте сериал в «Смотрю»",
+      "Здесь появятся ближайшие премьеры и новые выпуски без спойлеров.",
+      '<a class="button button-primary" href="#catalog" data-view="catalog">Открыть каталог</a>');
+
+    const inbox = history.map(group => {
+      const first = group[0];
+      const title = findTitle(first.id);
+      if (!title) return "";
+      const isNew = group.some(e => !e.read);
+      return releaseRow(title, '<strong>' + escapeHtml(releases.describe(group)) + '</strong><small>' +
+        episodeDates.format(first.at) + '</small>', isNew ?
+        '<button class="text-button" data-action="read" data-id="' + title.id + '" data-at="' + Number(first.at) +
+        '">Прочитано</button>' : '<small>Прочитано</small>', isNew ? "fresh" : "");
+    }).join("");
+    const available = [];
+    const undated = [];
+    let remaining = 0;
+    for (const title of shows) {
+      const item = entry(title.id);
+      const info = episodeData.forSeries(episodeId(title));
+      const total = info?.episodes.length ?? 0;
+      const next = info?.episodes[item.progress];
+      if (next) {
+        const count = total - item.progress;
+        remaining += count;
+        const label = "Сезон " + next.season + " · серия " + next.number;
+        const meta = plural(count, "серия", "серии", "серий") + " в запасе";
+        available.push(releaseRow(title, '<strong>' + label + (next.runtime ? " · " + next.runtime + " мин" : "") +
+          '</strong><small>' + meta + '</small><progress class="episode-meter" aria-label="Прогресс просмотра" value="' +
+          item.progress + '" max="' + total + '"></progress>',
+          '<button class="button button-outline" data-action="quick" data-id="' + title.id + '" data-index="' + next.index +
+          '" data-focus-key="quick-' + title.id + '" aria-label="Отметить · ' + escapeHtml(title.title + " · " + label) + '">' +
+          icon("check") + 'Отметить</button>'));
+      }
+      if (!episodeData.nextRelease(info) && !info?.ended) {
+        undated.push(releaseRow(title, schedule(title, true), alertSelect(title)));
+      }
+    }
+    const calendar = releases.group(events).map(group => {
+      const e = group[0];
+      const title = findTitle(e.id);
+      const label = e.number === 1 ? "Премьера " + e.season + "-го сезона" :
+        "Сезон " + e.season + " · " + (group.length > 1 ? "серии " + group.map(x => x.number).join(", ") : "серия " + e.number);
+      return releaseRow(title, '<strong>' + label + '</strong><div class="calendar-date">' + releaseDate(e, false) + '</div>',
+        '<button class="text-button" data-action="calendar" data-id="' + title.id + '" data-at="' + e.at +
+        '" aria-label="В календарь · ' + escapeHtml(title.title + " · " + label) + '">' + icon("calendar") + "В календарь</button>");
+    }).join("");
+    const status = checks.size ? "Проверяем расписание…" : failures ? "Недоступны данные для " +
+      plural(failures, "сериала", "сериалов", "сериалов") : lastChecked ? "Проверено в " + releaseTimes.format(lastChecked) : "Ждём данных";
+    const summary = '<div class="premiere-summary"><span>' + icon("bell") + 'Отслеживается ' + followed + ' из ' +
+      shows.length + '</span><span>' + status + '</span></div>';
+    const mark = unread.length ? '<button class="text-button" data-action="read">Прочитать все</button>' : "";
+    const undoLink = undo ? '<div class="undo-row">Серия отмечена · ' + escapeHtml(undo.name) +
+      '<button class="text-button" data-action="undo-quick">Отменить</button></div>' : "";
+    const exportAll = '<button class="text-button" data-action="calendar">' + icon("download") + 'Скачать .ics</button>';
+    return head + summary + releaseSection("Новые выпуски", inbox, mark) + undoLink +
+      releaseSection("Можно смотреть · " + remaining, available.join("")) +
+      releaseSection("Календарь премьер", calendar, exportAll) +
+      (calendar ? '<p class="field-help calendar-help">Файл .ics содержит текущие даты и напоминания. Если время неизвестно, напоминание назначено на 10 утра. При переносе премьеры скачайте файл заново.</p>' : "") +
+      releaseSection("Ждём дату", undated.join("")) +
+      (!available.length && !calendar && !undated.length ? empty("seen", "Всё просмотрено", "Новых выпусков пока нет.") : "");
   }
 
   function render() {
     document.title = view === "discover" ? "Кинокомпас" : pages[view] + " · Кинокомпас";
-    document.querySelectorAll(".nav-link").forEach((link) => {
+    document.querySelectorAll(".nav-link, .news-link, .favorites-link").forEach((link) => {
       if (link.dataset.view === view) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
@@ -392,7 +584,9 @@
     document.querySelectorAll("[data-count]").forEach((node) => { node.textContent = counts[node.dataset.count] || ""; });
     observer.disconnect();
     visibleSeries.clear();
-    main.innerHTML = view === "discover" ? discover() : view === "catalog" ? catalog() : collection();
+    checkReleases();
+    main.innerHTML = view === "discover" ? discover() : view === "catalog" ? catalog() :
+      view === "releases" ? premieres() : collection();
     main.querySelectorAll("[data-tracked]").forEach(node => observer.observe(node));
   }
 
@@ -541,14 +735,18 @@
       '<div class="tag-list">' + title.genres.map((current) => '<span class="genre-tag">' + genres[current] + "</span>").join("") + "</div>" +
       (title.summary ? '<p class="detail-summary">' + escapeHtml(title.summary) + "</p>" : "") +
       (reason ? '<p class="detail-reason">' + icon("spark") + escapeHtml(reason) + "</p>" : "") +
-      '<section class="modal-section"><h3>Статус просмотра</h3><div class="status-choices" role="group" aria-label="Статус просмотра">' +
+      '<section class="modal-section"><div class="status-heading"><h3>Статус просмотра</h3><button class="text-button fav" data-action="favorite" data-focus-key="favorite" aria-pressed="' +
+      item.favorite + '">' + icon("heart") + (item.favorite ? "В избранном" : "В избранное") + '</button></div><div class="status-choices" role="group" aria-label="Статус просмотра">' +
       options + "</div></section>" +
       (title.type === "series" ? '<section class="modal-section" id="episode-progress" aria-label="Прогресс по сериям">' + episodeProgressContent(title, item) + "</section>" : "") +
+      (title.type === "series" && item.status === "watching" ? '<div class="show-alerts"><span>' + icon("bell") + 'Уведомления</span>' + alertSelect(title) + '</div>' : "") +
       '<section class="modal-section"><div class="rating-heading"><h3>Ваша оценка</h3>' +
       (item.rating ? '<span class="rating-value">' + item.rating + ' <span>/ ' + maxRating + '</span></span>' : "") +
       '</div><div class="rating-options" role="group" aria-label="Оценка от 1 до ' + maxRating + '">' + rating + "</div>" +
       (item.rating ? '<div class="rating-reset"><button class="text-button" type="button" data-rate="0">Снять оценку</button></div>' : "") +
       "</section>" +
+      '<details class="personal-note"' + (item.note ? ' open' : '') + '><summary>Моя заметка</summary><textarea maxlength="1000" id="personal-note" aria-label="Моя заметка" placeholder="Что запомнилось или почему стоит посмотреть">' +
+      escapeHtml(item.note) + '</textarea><p class="field-help">Сохраняется автоматически в этом браузере.</p></details>' +
       (title.custom ? customPosterForm(title, item) : "") +
       '<div class="detail-footer">' +
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
@@ -622,12 +820,63 @@
       '</div><h2 id="modal-title" tabindex="-1">Мои данные</h2><p class="modal-lead">Коллекция и оценки хранятся в этом браузере. Резервную копию можно перенести на другое устройство.</p>' +
       '<div class="settings-buttons"><button class="button button-outline" type="button" data-action="export">' + icon("download") +
       'Скачать JSON</button><button class="button button-outline" type="button" data-action="import">' + icon("upload") +
-      'Загрузить JSON</button></div>' + (hidden.length ? '<section class="modal-section"><h3>Скрытые из подборки</h3>' +
+      'Загрузить JSON</button><button class="button button-outline" data-action="stats">' + icon("star") + 'Статистика</button></div>' + (hidden.length ? '<section class="modal-section"><h3>Скрытые из подборки</h3>' +
       '<ul class="hidden-list">' + hidden.map((title) => '<li><span>' + escapeHtml(title.title) +
         '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
         '">Вернуть</button></li>').join("") + "</ul></section>" : "") +
       '<p class="settings-source">Постеры <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a> · ' +
       'Серии и расписание <a href="https://www.tvmaze.com/api" target="_blank" rel="noopener noreferrer">TVmaze</a></p></div>');
+  }
+
+  function alertSelect(title) {
+    const options = { all: "Все выпуски", seasons: "Только сезоны", off: "Выключены" };
+    return '<div class="select-wrap"><select data-alerts="' + title.id + '" data-focus-key="alerts-' + title.id +
+      '" aria-label="Уведомления · ' + escapeHtml(title.title) + '">' + Object.entries(options).map(([key, text]) =>
+        '<option value="' + key + '"' + (entry(title.id).alerts === key ? " selected" : "") + '>' + text + '</option>').join("") + '</select></div>';
+  }
+
+  function openAlerts() {
+    const permission = releases.permission();
+    const enabled = permission === "granted" && releases.read().desktop;
+    const supported = permission === "granted" || permission === "default";
+    const text = permission === "unavailable" ? "Этот браузер не поддерживает системные уведомления. Оповещения останутся в разделе «Премьеры»." :
+      permission === "denied" ? "Уведомления заблокированы. Разрешите их для этого сайта в настройках браузера." :
+      "Пока вкладка открыта, браузер может показывать уведомления на устройстве. После перерыва новые выпуски появятся при следующем открытии.";
+    const rows = watching().map(title => '<li><span>' + escapeHtml(title.title) +
+      (episodeId(title) ? '' : '<small>Привяжите постер через IMDb</small>') + '</span>' + alertSelect(title) + '</li>').join("");
+    openModal("alerts", '<div class="modal-body"><div class="dialog-symbol">' + icon("bell") +
+      '</div><h2 id="modal-title" tabindex="-1">Уведомления</h2><p class="modal-lead">Колокольчик собирает новые выпуски из «Смотрю». Без спойлеров и повторов.</p>' +
+      '<section class="modal-section"><h3>На этом устройстве</h3><p class="field-help">' + text + '</p>' +
+      (supported ? '<div class="row-actions desktop-alerts"><button class="button ' + (enabled ? "button-outline" : "button-primary") +
+      '" data-action="desktop" data-focus-key="desktop">' + (enabled ? "Выключить в браузере" : "Включить в браузере") + '</button>' +
+      (enabled ? '<button class="button button-outline" data-action="test-alert">Проверить</button>' : '') + '</div>' : "") +
+      '<p class="field-help" id="alert-result" role="status"></p></section><section class="modal-section"><h3>Мои сериалы</h3>' +
+      (rows ? '<ul class="alert-list">' + rows + '</ul>' : '<p class="field-help">Сначала добавьте сериал в «Смотрю».</p>') +
+      '</section><div class="dialog-footer"><button class="button button-outline" data-action="close">Готово</button></div></div>');
+  }
+
+  function openStats() {
+    const libraryTitles = allTitles();
+    const watched = libraryTitles.filter(t => entry(t.id).status === "watched");
+    const ratings = libraryTitles.map(t => entry(t.id).rating).filter(Boolean);
+    const episodes = libraryTitles.reduce((n, title) => {
+      if (title.type !== "series" || !entry(title.id).status) return n;
+      const info = episodeData.forSeries(episodeId(title));
+      return n + (info ? watchedEpisodes(title, entry(title.id), info.episodes.length) ?? 0 : 0);
+    }, 0);
+    const values = [
+      ["Фильмы просмотрены", watched.filter(t => t.type === "movie").length],
+      ["Сериалы просмотрены", watched.filter(t => t.type === "series").length],
+      ["Серии отмечены", episodes],
+      ["Средняя оценка", ratings.length ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + " / 10" : "—"]
+    ];
+    const top = Object.entries(genres).map(([key, label]) => [label, watched.filter(t => t.genres.includes(key)).length])
+      .filter(([, count]) => count).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    openModal("stats", '<div class="modal-body"><h2 id="modal-title" tabindex="-1">Статистика</h2><div class="stat-grid">' +
+      values.map(([label, count]) => '<div><strong>' + count + '</strong>' + label + '</div>').join("") + '</div>' +
+      (top.length ? '<section class="modal-section"><h3>Чаще всего смотрите</h3>' +
+        top.map(([label, count]) => '<p class="stat-genre"><span>' + label + '</span><b>' + count + '</b></p>').join("") + '</section>' : "") +
+      '<p class="field-help calendar-help">В счётчик серий входят отметки с подтверждённой нумерацией.</p></div>');
   }
 
   function changeStatus(title, status) {
@@ -639,30 +888,36 @@
     render();
   }
 
-  function changeProgress(title, value) {
+  function changeProgress(title, value, quick = false) {
     if (!title || title.type !== "series") return;
     const info = episodeData.forSeries(episodeId(title));
     const total = info?.episodes.length;
     if (!Number.isSafeInteger(value) || value < 0 || (total !== undefined && value > total) || value === entry(title.id).progress) return;
+    if (quick) undo = { name: title.title, id: title.id, progress: entry(title.id).progress, status: entry(title.id).status, value };
+    else undo = null;
     const finished = value === total && info?.ended && !episodeData.nextRelease(info);
     const status = finished ? "watched" : "watching";
     detailSeason = info?.episodes[value - 1]?.season ?? 0;
     model.update(library, title.id, { progress: value, status });
+    releases.markRead(title.id, value);
     persist("Прогресс сохранён");
     render();
-    openDetail(title.id);
+    if (!quick) openDetail(title.id);
   }
 
-  function exportData() {
-    const payload = new Blob([JSON.stringify(library, null, 2)], { type: "application/json" });
+  function download(payload, name) {
     const url = URL.createObjectURL(payload);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "kinocompass-backup.json";
+    link.download = name;
     document.body.append(link);
     link.click();
     link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1200);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  function exportData() {
+    download(new Blob([JSON.stringify(library, null, 2)], { type: "application/json" }), "kinocompass-backup.json");
   }
 
   function focusAfterRender(selector, fallback = ".page-heading h1") {
@@ -672,6 +927,66 @@
   }
 
   const actions = {
+    stats: openStats,
+    alerts: openAlerts,
+    "check-now": () => { checkReleases(true); refreshPremieres(); },
+    desktop: async button => {
+      button.disabled = true;
+      try {
+        const wanted = !(releases.read().desktop && releases.permission() === "granted");
+        const enabled = await releases.desktop(wanted);
+        if (!button.isConnected) return;
+        openAlerts();
+        modal.querySelector("#alert-result").textContent = enabled ? "Уведомления браузера включены." :
+          wanted ? "Разрешение не получено." : "Уведомления браузера выключены.";
+      } catch {
+        button.disabled = false;
+        if (button.isConnected) modal.querySelector("#alert-result").textContent = "Не удалось изменить настройку. Проверьте разрешения браузера.";
+      }
+    },
+    "test-alert": async () => {
+      const output = modal.querySelector("#alert-result");
+      try {
+        await releases.notify("Кинокомпас", "Так выглядит уведомление о выходе серии.", "test");
+        output.textContent = "Тестовое уведомление отправлено.";
+      } catch { output.textContent = "Не удалось показать уведомление на этом устройстве."; }
+    },
+    read: button => {
+      releases.markRead(button.dataset.id, Infinity, Number(button.dataset.at));
+      refreshPremieres();
+    },
+    calendar: button => {
+      const { id, at } = button.dataset;
+      const events = upcoming().filter(e => !id || (e.id === id && e.at === Number(at)));
+      if (!events.length) return announce("Список дат изменился. Обновите расписание.");
+      download(new Blob([releases.calendar(events)], { type: "text/calendar;charset=utf-8" }), "kinocompass.ics");
+    },
+    quick: button => {
+      const title = findTitle(button.dataset.id);
+      const index = Number(button.dataset.index);
+      if (title && index === entry(title.id).progress + 1) changeProgress(title, index, true);
+    },
+    "undo-quick": () => {
+      if (!undo || entry(undo.id).progress !== undo.value) return announce("Прогресс уже изменился");
+      model.update(library, undo.id, { status: undo.status, progress: undo.progress });
+      undo = null;
+      persist("Отметка отменена");
+      render();
+    },
+    favorite: () => {
+      const favorite = !entry(detailId).favorite;
+      model.update(library, detailId, { favorite });
+      persist(favorite ? "Добавлено в избранное" : "Убрано из избранного");
+      render();
+      openDetail(detailId);
+    },
+    random: () => {
+      const pool = allTitles().filter(t => inCollection(t) && matches(t));
+      const choices = pool.length > 1 ? pool.filter(t => t.id !== lastPick) : pool;
+      if (!choices.length) return;
+      lastPick = choices[Math.floor(Math.random() * choices.length)].id;
+      openDetail(lastPick);
+    },
     taste: openTaste,
     detail: (button) => openDetail(button.dataset.id),
     custom: openCustom,
@@ -778,9 +1093,25 @@
 
   document.addEventListener("input", (event) => {
     if (event.target.id === "taste-search") fillTastePicks();
+    if (event.target.id === "personal-note" && detailId) {
+      model.update(library, detailId, { note: event.target.value.slice(0, 1000) });
+      persist();
+    }
   });
 
   document.addEventListener("change", (event) => {
+    if (event.target.id === "sort") {
+      sort = event.target.value;
+      render();
+      focusAfterRender("#sort");
+    }
+    if (event.target.dataset.alerts) {
+      const id = event.target.dataset.alerts;
+      model.update(library, id, { alerts: event.target.value });
+      persist("Настройки уведомлений сохранены");
+      render();
+      if (!modal.open) focusAfterRender('[data-alerts="' + id + '"]');
+    }
     if (event.target.id === "genre-select") {
       genre = event.target.value || "all";
       showAll = false;
@@ -887,6 +1218,7 @@
   });
 
   window.addEventListener("storage", (event) => {
+    if (event.key === releases.key) { refreshPremieres(); return; }
     if (event.key !== model.storageKey || !event.newValue) return;
     try {
       library = model.merge(library, model.validate(JSON.parse(event.newValue)));
@@ -905,6 +1237,7 @@
   }, true);
 
   function refreshSchedules() {
+    checkReleases();
     if (document.hidden) return;
     if (modal.open && activeModal === "detail") {
       const title = findTitle(detailId);

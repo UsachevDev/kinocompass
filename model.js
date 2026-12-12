@@ -4,7 +4,8 @@
   const { titles, genres, tones } = globalThis.KinoCatalog;
   const builtIn = new Map(titles.map((title) => [title.id, title]));
   const statuses = { watchlist: "Хочу посмотреть", watching: "Смотрю", watched: "Просмотрено" };
-  const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, posterId: "", updated: 0 };
+  const entryDefaults = { status: "", rating: 0, progress: 0, hidden: false, posterId: "", updated: 0,
+    alerts: "all", note: "", favorite: false };
   const dataVersion = 2;
   const maxRating = 10;
   const storageKey = "kinocompass:v" + dataVersion;
@@ -71,7 +72,10 @@
       const hidden = rawEntry.hidden === true;
       const posterId = title.custom && typeof rawEntry.posterId === "string" && /^tt\d{7,12}$/.test(rawEntry.posterId) ? rawEntry.posterId : "";
       const updated = boundedInt(rawEntry.updated, 0, Number.MAX_SAFE_INTEGER);
-      library.entries[id] = { status, rating, progress, hidden, posterId, updated };
+      const alerts = ["seasons", "off"].includes(rawEntry.alerts) ? rawEntry.alerts : "all";
+      const note = cleanText(rawEntry.note, 1000);
+      const favorite = rawEntry.favorite === true;
+      library.entries[id] = { status, rating, progress, hidden, posterId, updated, alerts, note, favorite };
     }
     return library;
   }
@@ -142,7 +146,7 @@
 
     return candidates.filter((title) => {
       const entry = library.entries[title.id] ?? entryDefaults;
-      return !title.custom && !entry.hidden && !entry.status && !entry.rating;
+      return !title.custom && !entry.hidden && !entry.status && !entry.rating && !entry.favorite;
     }).map((title) => {
       const preferred = title.genres.filter((genre) => library.genres.includes(genre));
       const signals = seeds.map((seed) => ({
