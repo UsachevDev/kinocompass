@@ -2,7 +2,7 @@
   "use strict";
 
   const { titles, genres } = globalThis.KinoCatalog;
-  const { artworkFor, identifierFor, imageFor, findPoster } = globalThis.KinoCovers;
+  const { artworkFor, identifierFor, imageFor, localPoster, findPoster } = globalThis.KinoCovers;
   const episodeData = globalThis.KinoEpisodes;
   const releases = globalThis.KinoReleases;
   const model = globalThis.KinoModel;
@@ -23,7 +23,11 @@
   };
   const formats = { all: "Всё", movie: "Фильмы", series: "Сериалы" };
   const statusIcons = { watchlist: "bookmark", watching: "play", watched: "seen" };
-  const featuredGenres = ["scifi", "thriller", "drama", "comedy", "mystery", "animation"];
+  const catalogAPI = globalThis.KinoLibrary;
+  const byId = new Map(titles.map(t => [t.id, t]));
+  const lists = ["watchlist", "watching", "watched", "favorites", "ratings"];
+  const pageSize = 30;
+  const defaultFilters = { period: "", country: "", minimum: "", order: "popular" };
   const quickPicks = [
     "interstellar", "dark", "the-bear", "spirited-away", "grand-budapest", "past-lives",
     "knives-out", "chernobyl", "parasite", "arcane", "mad-max", "the-good-place"
@@ -40,7 +44,14 @@
   let format = "all";
   let genre = "all";
   let query = "";
-  let showAll = false;
+  let filters = { ...defaultFilters };
+  let filtersOpen = false;
+  let limit = pageSize;
+  let slide = 0;
+  let features = [];
+  let online = [];
+  let onlineStatus = "";
+  let onlineRequest;
   let sort = "recent";
   let lastPick = "";
   let undo = null;
@@ -72,7 +83,7 @@
   }
 
   function findTitle(id) {
-    return titles.find((title) => title.id === id) || library.custom.find((title) => title.id === id);
+    return byId.get(id) || library.custom.find(t => t.id === id) || online.find(t => t.id === id);
   }
 
   function entry(id) {
@@ -208,11 +219,14 @@
     const caption = artwork.startsWith("art-personal ")
       ? '<span class="cover-title">' + escapeHtml(title.title) + "</span>"
       : "";
-    const src = imageFor(title, entry(title.id).posterId, kind);
+    const customId = entry(title.id).posterId;
+    const source = imageFor(title, customId, kind);
+    const local = kind === "poster" && localPoster(title, customId);
+    const src = local || source;
     const heroArt = classes.startsWith("hero-scene");
     const loading = heroArt || classes === "detail-art" ? "eager" : "lazy";
     const picture = src ? '<img class="cover-photo" alt="" decoding="async" referrerpolicy="no-referrer" loading="' + loading +
-      '"' + (heroArt ? ' fetchpriority="high"' : "") + ' src="' + src + '">' : "";
+      '"' + (heroArt ? ' fetchpriority="high"' : "") + (local && source ? ' data-fallback="' + source + '"' : "") + ' src="' + src + '">' : "";
     return '<div class="art ' + artwork + ' ' + classes + '" aria-hidden="true">' + caption + picture + "</div>";
   }
 
@@ -229,6 +243,10 @@
   }
 
   function persist(message = "") {
+    // Network matches stay transient until the viewer actually makes a change.
+    for (const title of online) {
+      if (title.custom && library.entries[title.id] && !library.custom.some(t => t.id === title.id)) library.custom.push(title);
+    }
     try {
       try {
         library = model.merge(library, readStoredLibrary());
@@ -245,6 +263,7 @@
   function navigate(next, { keepQuery = false, focus = false } = {}) {
     clearTimeout(searchTimer);
     if (!keepQuery) {
+      cancelLookup();
       query = "";
       searchInput.value = "";
     }
@@ -252,7 +271,10 @@
       sort = "recent";
       genre = "all";
       format = "all";
-      showAll = false;
+      filtersOpen = false;
+      filters = { ...defaultFilters };
+      limit = pageSize;
+      slide = 0;
     }
     view = next;
     if (getRoute() !== next) history.pushState(null, "", "#" + next);
@@ -268,17 +290,27 @@
       ).join("") + "</div>";
   }
 
-  function genreFilters() {
-    const otherGenres = Object.entries(genres).filter(([key]) => !featuredGenres.includes(key));
-    const selected = otherGenres.some(([key]) => key === genre) ? genre : "";
-    const chips = [["all", "Все жанры"], ...featuredGenres.map((key) => [key, genres[key]])];
-    return '<div class="genre-filters" role="group" aria-label="Жанры">' +
-      chips.map(([key, label]) => '<button type="button" class="chip" data-genre="' + key +
-        '" aria-pressed="' + (key === genre) + '">' + label + "</button>").join("") +
-      '<div class="select-wrap extra-genres"><select id="genre-select" aria-label="Другие жанры">' +
-      '<option value=""' + (!selected ? " selected" : "") + '>Ещё жанры</option>' +
-      otherGenres.map(([key, label]) => '<option value="' + key + '"' + (selected === key ? " selected" : "") + ">" + label + "</option>").join("") +
-      "</select></div></div>";
+  function selectFilter(name, label, entries, value) {
+    return '<div class="select-wrap"><select data-filter="' + name + '" aria-label="' + label + '">' +
+      entries.map(([key, text]) => '<option value="' + escapeHtml(key) + '"' +
+        (key === value ? " selected" : "") + '>' + escapeHtml(text) + "</option>").join("") + "</select></div>";
+  }
+
+  function browseFilters() {
+    const years = Array.from({ length: 5 }, (_, i) => String(new Date().getFullYear() - i));
+    const decades = ["2020", "2010", "2000", "1990", "1980", "1970", "1960"];
+    const dirty = genre !== "all" || format !== "all" || Object.keys(filters).some(k => filters[k] !== defaultFilters[k]);
+    const count = [genre !== "all", filters.country, filters.period, filters.minimum].filter(Boolean).length;
+    return '<div class="browse-filters" data-open="' + filtersOpen + '">' +
+      '<button class="filter-toggle button button-outline" data-action="filters" aria-expanded="' + filtersOpen + '">' +
+      icon("tune") + 'Фильтры' + (count ? " · " + count : "") + '</button>' +
+      selectFilter("genre", "Жанр", [["all", "Все жанры"], ...Object.entries(genres).sort((a,b) => a[1].localeCompare(b[1], "ru"))], genre) +
+      selectFilter("period", "Год выхода", [["", "Все годы"], ...years.map(y => [y, y]),
+        ...decades.map(y => [y + "s", y + "-е"]), ["older", "До 1960"]], filters.period) +
+      selectFilter("country", "Страна", [["", "Все страны"], ...catalogAPI.places.map(c => [c,c])], filters.country) +
+      selectFilter("minimum", "Рейтинг IMDb", [["", "Любой рейтинг"], ...["9","8","7","6","5"].map(n => [n, "IMDb от " + n])], filters.minimum) +
+      (dirty ? '<button class="text-button" data-action="reset-filters">' + icon("close") + "Сбросить</button>" : "") +
+      selectFilter("order", "Сортировка", [["popular","Рекомендуем"],["year","Сначала новые"],["score","Рейтинг IMDb"],["name","По названию"]], filters.order) + "</div>";
   }
 
   function heading(title, description, controls = "") {
@@ -301,14 +333,14 @@
   function card(title, reason = "") {
     const item = entry(title.id);
     const tracked = item.status === "watching" || item.status === "watched";
-    const note = reason ? '<div class="card-note">' + escapeHtml(reason) + '</div>' :
+    const note = view === "catalog" || (!tracked && !reason) ? "" : reason ? '<div class="card-note">' + escapeHtml(reason) + '</div>' :
       title.type === "series" ? '<div data-series="' + title.id + '"' + (tracked ? " data-tracked" : "") + '>' +
       seriesNote(title) + '</div>' : "";
     return '<article class="card"><div class="card-image"><button class="poster-button" type="button" data-action="detail" data-id="' +
-      title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + bookmark(title) + "</div>" +
-      '<h3 id="name-' + title.id + '"><button class="title-button" type="button" data-action="detail" data-id="' + title.id + '">' +
-      escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + metadata(title) +
-      "</span>" + (item.rating ? '<span class="card-rating" aria-label="Оценка ' + item.rating + ' из ' + maxRating + '">' +
+      title.id + '" aria-label="Подробнее · ' + escapeHtml(title.title) + '" tabindex="-1">' + art(title) + "</button>" + scoreTag(title) + bookmark(title) + "</div>" +
+      '<h3><button class="title-button" title="' + escapeHtml(title.title) + '" type="button" data-action="detail" data-id="' + title.id + '">' +
+      escapeHtml(title.title) + '</button></h3><div class="card-meta"><span>' + (item.rating ? [pronounceTitle(title), title.year].filter(Boolean).join(" · ") : metadata(title)) +
+      "</span>" + (item.rating ? '<span class="card-rating" title="Ваша оценка" aria-label="Ваша оценка ' + item.rating + ' из ' + maxRating + '">' +
         icon("star") + item.rating + "/" + maxRating + "</span>" : "") +
       '</div>' + note + "</article>";
   }
@@ -317,18 +349,39 @@
     return '<div class="card-grid">' + items.map(({ title, reason }) => card(title, reason)).join("") + "</div>";
   }
 
-  function hero({ title, reason }) {
-    const isWide = title.art === "severance";
-    const sceneType = isWide ? "hero-scene hero-scene-wide" : "hero-scene hero-scene-poster";
-    const detailsLabel = title.type === "series" ? "О сериале" : "О фильме";
-    return '<section class="hero" aria-label="Выбор на вечер">' + art(title, sceneType, isWide ? "background" : "poster") +
-      '<div class="hero-shade"></div><div class="hero-content"><div class="hero-kicker">' + icon("spark") +
-      '<span>Выбор на вечер</span></div><h2>' + escapeHtml(title.title) +
-      '</h2><p class="hero-meta">' + metadata(title) + '</p><p class="hero-description">' +
-      escapeHtml(title.summary) + "</p>" + (reason ? '<p class="hero-reason">' + escapeHtml(reason) + "</p>" : "") +
-      '<div class="hero-actions"><button class="button button-primary" type="button" data-action="bookmark" data-id="' + title.id + '">' +
-      icon("plus") + 'В список</button><button class="button button-glass" type="button" data-action="detail" data-id="' +
-      title.id + '">' + detailsLabel + "</button></div></div></section>";
+  function scoreTag(title, full = false) {
+    if (!title.score) return "";
+    const score = title.score.toFixed(1);
+    return '<span class="score' + (full ? " score-full" : "") + '" title="Рейтинг IMDb" aria-label="IMDb ' +
+      score + '">' + icon("star") + (full ? "IMDb " : "") + score + "</span>";
+  }
+
+  function facts(title, detail = false) {
+    const duration = title.minutes && title.type === "movie" ?
+      [title.minutes >= 60 ? Math.floor(title.minutes / 60) + " ч" : "", title.minutes % 60 ? title.minutes % 60 + " мин" : ""].filter(Boolean).join(" ") : "";
+    return scoreTag(title, true) + '<span>' +
+      [title.year, !detail && title.type === "series" ? "Сериал" : "", detail ? "" : genres[title.genres[0]], duration].filter(Boolean).join(" · ") + "</span>";
+  }
+
+  function arrows(action, label) {
+    return '<div class="arrows">' + [-1, 1].map(n =>
+      '<button data-action="' + action + '" data-direction="' + n + '" aria-label="' +
+      (n === 1 ? "Вперёд" : "Назад") + ' · ' + label + '">' + icon("arrow") + "</button>").join("") + "</div>";
+  }
+
+  function hero() {
+    const { title } = features[slide];
+    return '<section class="hero" aria-label="Выбор на вечер">' + art(title, "hero-scene", "background") +
+      '<div class="hero-copy"><div class="eyebrow">' + icon("spark") + 'Выбор на вечер</div>' +
+      '<h1>' + escapeHtml(title.title) + '</h1><div class="facts">' + facts(title) + '</div>' +
+      '<p class="synopsis">' + escapeHtml(title.summary) + '</p>' +
+      '<div class="hero-actions"><button class="button button-primary" data-action="bookmark" data-id="' + title.id + '">' +
+      icon("plus") + 'В список</button><button class="button button-glass" data-action="detail" data-id="' +
+      title.id + '">Подробнее</button></div></div>' +
+      (features.length > 1 ? '<div class="slider-controls"><div class="dots">' +
+        features.map(({title: t}, i) => '<button data-action="feature" data-slide="' + i + '" aria-label="' +
+          escapeHtml(t.title) + '" aria-pressed="' + (i === slide) + '"></button>').join("") +
+        '</div>' + arrows("feature", "Выбор на вечер") + '</div>' : "") + "</section>";
   }
 
   function empty(iconName, title, description, controls = "") {
@@ -340,43 +393,120 @@
     return (format === "all" || title.type === format) && (genre === "all" || title.genres.includes(genre));
   }
 
+  function shelf(label, items, renderItem = ({ title, reason }) => card(title, reason)) {
+    if (!items.length) return "";
+    return '<section class="shelf"><div class="section-heading"><h2>' + label + "</h2>" +
+      (items.length > 1 ? arrows("scroll", label) : "") + '</div><div class="rail">' +
+      items.map(renderItem).join("") + "</div></section>";
+  }
+
+  function continueCard(title) {
+    const item = entry(title.id);
+    const info = episodeData.forSeries(episodeId(title));
+    const total = info?.episodes.length;
+    const episode = info?.episodes[item.progress];
+    const label = episode ? "Сезон " + episode.season + " · Серия " + episode.number :
+      (episodeCardText(title, item) || "Смотрю");
+    return '<button class="continue-card" data-action="detail" data-id="' + title.id + '">' + art(title) +
+      '<span><strong>' + escapeHtml(title.title) + '</strong><small>' + label + '</small>' +
+      (total ? '<progress class="episode-meter" value="' + item.progress + '" max="' + total + '" aria-label="Прогресс просмотра"></progress>' : "") +
+      '</span>' + icon("arrow") + "</button>";
+  }
+
   function discover() {
-    const available = titles.filter(matches);
-    const ranked = model.recommendations(available, library);
-    const defaultGenre = genre === "all";
-    const heroPick = defaultGenre ? ranked[0] : null;
-    const picks = heroPick ? ranked.slice(1) : ranked;
-    const signals = library.genres.length || Object.values(library.entries).some((item) => model.ratingWeight(item.rating));
-    const description = signals
-      ? "Подборка по вашим жанрам и оценкам."
-      : "Подборка станет точнее, когда вы отметите любимые фильмы и сериалы.";
-    const browse = '<a class="quiet-link" href="#catalog" data-view="catalog">Весь каталог</a>';
-    let results = empty("compass", "Подборка закончилась", "Выберите другой жанр или загляните в каталог.", browse);
-    if (picks.length) {
-      results = grid(showAll ? picks : picks.slice(0, 12));
-      if (!showAll && picks.length > 12) {
-        results += '<div class="more"><button class="button button-outline" type="button" data-action="more">Показать ещё</button></div>';
+    const ranked = model.recommendations(titles, library);
+    features = ranked.filter(x => x.title.summary).slice(0, 5);
+    if (slide >= features.length) slide = 0;
+    const used = new Set(features.map(x => x.title.id));
+    const take = test => {
+      const result = [];
+      for (const pair of ranked) {
+        if (used.has(pair.title.id) || !test(pair.title)) continue;
+        used.add(pair.title.id);
+        result.push(pair);
+        if (result.length === 14) break;
       }
+      return result;
+    };
+    const recent = allTitles().filter(t => entry(t.id).status === "watching")
+      .sort((a, b) => entry(b.id).updated - entry(a.id).updated);
+    const top = take(() => true);
+    const newFilms = take(t => t.type === "movie" && t.year >= new Date().getFullYear() - 1 && t.score);
+    const tv = take(t => t.type === "series" && t.score >= 8);
+    const domestic = take(t => t.country === "Россия" || t.country === "СССР");
+    const high = take(t => t.type === "movie" && t.score >= 8.5);
+    return (features.length ? hero() : '<h1>Подборка</h1>') +
+      (recent.length === 1 ? '<section class="continue-single"><h2>Продолжить просмотр</h2>' +
+        continueCard(recent[0]) + '</section>' : shelf("Продолжить просмотр", recent, continueCard)) +
+      shelf("Для вас", top) + shelf("Новинки кино", newFilms) +
+      shelf("Сериалы с рейтингом от 8", tv) + shelf("Российское и советское кино", domestic) +
+      shelf("Высоко оценены на IMDb", high) +
+      '<div class="more"><a class="button button-outline" href="#catalog" data-view="catalog">Весь каталог' + icon("arrow") + "</a></div>";
+  }
+
+  function cancelLookup() {
+    onlineRequest?.abort();
+    onlineRequest = null;
+    online = [];
+    onlineStatus = "";
+  }
+
+  async function lookup() {
+    const term = query.trim();
+    if (!term || onlineStatus === "loading") return;
+    cancelLookup();
+    const request = new AbortController();
+    onlineRequest = request;
+    onlineStatus = "loading";
+    render();
+    try {
+      const result = await catalogAPI.lookup(term, AbortSignal.any([request.signal, AbortSignal.timeout(11500)]));
+      if (request.signal.aborted) return;
+      const saved = new Set(library.custom.map(t => t.imdb || entry(t.id).posterId));
+      const local = new Set(model.search(titles, term).map(t => t.imdb));
+      online = result.filter(t => !saved.has(t.imdb) && !local.has(t.imdb));
+      onlineStatus = online.length ? "found" : "none";
+    } catch {
+      if (request.signal.aborted) return;
+      onlineStatus = "error";
     }
-    return heading(pages.discover, description, formatSwitch()) + (heroPick ? hero(heroPick) : "") +
-      '<section class="shelf" aria-labelledby="shelf-title"><div class="section-heading"><h2 id="shelf-title">Может понравиться</h2>' +
-      browse + "</div>" + genreFilters() + (heroPick && !picks.length ? "" : results) + "</section>";
+    render();
   }
 
   function catalog() {
-    const found = model.search(allTitles().filter(matches).sort((a, b) => b.priority - a.priority || a.title.localeCompare(b.title, "ru")), query);
-    const description = query.trim()
-      ? "Поиск по названию, оригинальному названию или году."
-      : "Найдите знакомый фильм, оцените его или добавьте в коллекцию.";
-    return heading(pages.catalog, description, addButton()) +
-      '<section class="shelf catalog-shelf" aria-label="Результаты каталога"><div class="catalog-controls">' + genreFilters() + formatSwitch() +
-      '</div><p class="result-count" aria-live="polite">' + plural(found.length, "название", "названия", "названий") + "</p>" +
-      (found.length ? grid(found.map((title) => ({ title }))) : empty("search", "Ничего не нашлось",
-        "Попробуйте другое название, сбросьте фильтры или добавьте фильм вручную.",
-        '<button class="button button-outline" type="button" data-action="clear-search">Сбросить поиск</button>' + addButton())) + "</section>";
+    const sorters = {
+      popular: (a, b) => b.priority - a.priority,
+      year: (a, b) => b.year - a.year || b.priority - a.priority,
+      score: (a, b) => (b.score || 0) - (a.score || 0) || b.priority - a.priority,
+      name: (a, b) => a.title.localeCompare(b.title, "ru")
+    };
+    const accepted = title => matches(title) && catalogAPI.matches(title, filters);
+    const network = online.filter(accepted).map(t => findTitle(t.id));
+    const ids = new Set(network.map(t => t.id));
+    const local = model.search(allTitles().filter(t => accepted(t) && !ids.has(t.id)), query);
+    const order = sorters[filters.order];
+    const found = query.trim() && filters.order === "popular" ? [...local, ...network] : [...local, ...network].sort(order);
+    const notice = { loading: "Ищем в Cinemeta…", error: "Поиск в сети недоступен. Попробуйте ещё раз.",
+      none: "Дополнительных совпадений в сети нет", found: "Дополнительно найдено в сети · " + network.length };
+    const controls = query.trim() ? '<div class="network" role="status">' + (notice[onlineStatus] || "") +
+      (!onlineStatus || onlineStatus === "error" ? '<button class="text-button" data-action="lookup">' + icon("search") +
+        (onlineStatus ? "Повторить поиск" : "Искать ещё в сети") + '</button>' : "") + '</div>' : "";
+    return '<div class="catalog-head"><h1>Каталог <span aria-live="polite">' +
+      found.length.toLocaleString("ru-RU") + '</span></h1>' + formatSwitch() + addButton() + '</div>' +
+      browseFilters() + controls +
+      (found.length ? grid(found.slice(0, limit).map(title => ({ title }))) +
+      (limit < found.length ? '<div class="more"><button class="button button-outline" data-action="more">Показать ещё</button></div>' : "") :
+      empty("search", "Ничего не нашлось", "Попробуйте другое название или измените фильтры.",
+        '<button class="button button-outline" data-action="clear-search">Сбросить поиск</button>' + addButton()));
   }
 
   function collection() {
+    const entries = Object.values(library.entries);
+    const tabs = '<nav class="list-tabs" aria-label="Моя коллекция">' + lists.map(key => {
+      const count = entries.filter(e => key === "ratings" ? e.rating : key === "favorites" ? e.favorite : e.status === key).length;
+      return '<a data-view="' + key + '" href="#' + key + '"' + (view === key ? ' aria-current="page"' : "") + '>' +
+        pages[key] + (count ? '<small>' + count + '</small>' : "") + '</a>';
+    }).join("") + '</nav>';
     const saved = allTitles().filter(inCollection);
     saved.sort((a, b) => {
       if (sort === "title") return a.title.localeCompare(b.title, "ru");
@@ -401,7 +531,7 @@
     const sorting = '<div class="select-wrap"><select id="sort" aria-label="Сортировка">' +
       Object.entries({ recent: "Сначала недавние", title: "По названию", rating: "По моей оценке", year: "По году выхода" })
         .map(([key, name]) => '<option value="' + key + '"' + (sort === key ? " selected" : "") + ">" + name + "</option>").join("") + "</select></div>";
-    return heading(pages[view], descriptions[view], '<div class="row-actions">' + extra + (["favorites", "ratings"].includes(view) ? "" : addButton()) + '</div>') +
+    return tabs + heading(pages[view], descriptions[view], '<div class="row-actions">' + extra + (["favorites", "ratings"].includes(view) ? "" : addButton()) + '</div>') +
       (saved.length ? '<section class="shelf catalog-shelf" aria-label="Фильмы и сериалы"><div class="catalog-controls">' +
         formatSwitch() + sorting + '</div><p class="result-count">' + plural(filtered.length, "название", "названия", "названий") + "</p>" +
         (filtered.length ? grid(filtered.map((title) => ({ title }))) : empty("film", "Пока пусто", "В этом формате у вас ещё нет записей.")) + "</section>"
@@ -584,20 +714,20 @@
 
   function render() {
     document.title = view === "discover" ? "Кинокомпас" : pages[view] + " · Кинокомпас";
-    document.querySelectorAll(".nav-link, .news-link, .favorites-link").forEach((link) => {
-      if (link.dataset.view === view) link.setAttribute("aria-current", "page");
+    const section = lists.includes(view) ? "watchlist" : view;
+    document.querySelectorAll(".nav-link").forEach(link => {
+      if (link.dataset.view === section) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
-    const counts = Object.values(library.entries).reduce((totals, item) => {
-      if (item.status) totals[item.status] = (totals[item.status] || 0) + 1;
-      return totals;
-    }, {});
-    document.querySelectorAll("[data-count]").forEach((node) => { node.textContent = counts[node.dataset.count] || ""; });
+    const positions = view === "discover" ? [...main.querySelectorAll(".rail")].map(r => r.scrollLeft) : [];
     observer.disconnect();
     visibleSeries.clear();
     checkReleases();
     main.innerHTML = view === "discover" ? discover() : view === "catalog" ? catalog() :
       view === "releases" ? premieres() : collection();
+    main.dataset.page = view;
+    main.querySelectorAll(".rail").forEach((rail, i) => { rail.scrollLeft = positions[i] || 0; });
+    main.querySelector(".list-tabs a[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     main.querySelectorAll("[data-tracked]").forEach(node => observer.observe(node));
   }
 
@@ -740,12 +870,20 @@
       '" aria-pressed="' + (value === item.rating) + '" aria-label="' + value + " из " + maxRating + '">' + value + "</button>"
     ).join("");
     const reason = model.recommendations([title], library)[0]?.reason;
-    openModal("detail", '<header class="detail-heading">' + art(title, "detail-art") +
-      '<div><p class="detail-format">' + [pronounceTitle(title), title.year].filter(Boolean).join(" · ") +
+    const imdb = identifierFor(title, item.posterId);
+    const destination = title.kp ? "https://www.kinopoisk.ru/" + (title.type === "series" ? "series" : "film") + "/" + title.kp + "/" :
+      imdb ? "https://www.imdb.com/title/" + imdb + "/" : "";
+    const link = destination ? '<a class="detail-link" target="_blank" rel="noopener noreferrer" href="' + destination + '">' +
+      (title.kp ? "Кинопоиск" : "IMDb") + " ↗</a>" : "";
+    openModal("detail", '<header class="detail-heading">' +
+      (imdb ? art(title, "detail-scene", "background") : "") + art(title, "detail-art") +
+      '<div class="detail-info"><p class="detail-format">' + [pronounceTitle(title), title.country].filter(Boolean).join(" · ") +
       '</p><h2 id="modal-title" tabindex="-1">' + escapeHtml(title.title) + "</h2>" +
-      (title.original ? '<p class="original-title">' + escapeHtml(title.original) + "</p>" : "") + "</div></header>" +
+      (title.original && title.original !== title.title ? '<p class="original-title">' + escapeHtml(title.original) + "</p>" : "") +
+      '<div class="facts">' + facts(title, true) + '</div></div></header>' +
       '<div class="modal-body detail-body">' +
-      '<div class="tag-list">' + title.genres.map((current) => '<span class="genre-tag">' + genres[current] + "</span>").join("") + "</div>" +
+      '<div class="tag-list">' + title.genres.map((current) => '<span class="genre-tag">' + genres[current] + "</span>").join("") + link + "</div>" +
+      '<p class="credits"></p><details class="plot" hidden><summary>Описание от Cinemeta</summary><p></p></details>' +
       (title.summary ? '<p class="detail-summary">' + escapeHtml(title.summary) + "</p>" : "") +
       (reason ? '<p class="detail-reason">' + icon("spark") + escapeHtml(reason) + "</p>" : "") +
       '<section class="modal-section"><div class="status-heading"><h3>Статус просмотра</h3><button class="text-button fav" data-action="favorite" data-focus-key="favorite" aria-pressed="' +
@@ -762,11 +900,25 @@
       "</section>" +
       '<details class="personal-note"' + (item.note ? ' open' : '') + '><summary>Моя заметка</summary><textarea maxlength="1000" id="personal-note" aria-label="Моя заметка" placeholder="Что запомнилось или почему стоит посмотреть">' +
       escapeHtml(item.note) + '</textarea><p class="field-help">Сохраняется автоматически в этом браузере.</p></details>' +
-      (title.custom ? customPosterForm(title, item) : "") +
+      (title.custom && !title.imdb ? customPosterForm(title, item) : "") +
       '<div class="detail-footer">' +
       (item.status ? '<button class="text-button" type="button" data-status="">Убрать из коллекции</button>' : "") +
       (title.custom ? "" : '<button class="text-button" type="button" data-action="hide">' +
         icon("hide") + (item.hidden ? "Вернуть в подборку" : "Скрыть из подборки") + "</button>") + "</div></div>");
+    const credits = modal.querySelector(".credits");
+    if (!title.summary && title.imdb) catalogAPI.credits(title).then(info => {
+      if (!credits.isConnected || !info) return;
+      credits.textContent = info.names;
+      if (info.plot) {
+        const plot = modal.querySelector(".plot");
+        plot.hidden = false;
+        plot.querySelector("p").textContent = info.plot;
+        if (!/[а-яё]/i.test(info.plot)) plot.querySelector("summary").textContent = "Описание на английском";
+      }
+      modal.querySelector(".facts").innerHTML = facts({
+        ...title, score: title.score || info.score, minutes: title.minutes || info.minutes
+      }, true);
+    }).catch(() => {});
     refreshDetail(title);
   }
 
@@ -839,7 +991,9 @@
       '<ul class="hidden-list">' + hidden.map((title) => '<li><span>' + escapeHtml(title.title) +
         '</span><button type="button" class="text-button" data-restore="' + title.id + '" aria-label="Вернуть · ' + escapeHtml(title.title) +
         '">Вернуть</button></li>').join("") + "</ul></section>" : "") +
-      '<p class="settings-source">Постеры <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a> · ' +
+      '<p class="settings-source">Названия и идентификаторы <a href="https://www.wikidata.org/" target="_blank" rel="noopener noreferrer">Wikidata</a> · ' +
+      'Постеры <a href="https://www.kinopoisk.ru/" target="_blank" rel="noopener noreferrer">Кинопоиск</a> · ' +
+      'Поиск, метаданные и изображения <a href="https://stremio.github.io/stremio-addon-guide/step3" target="_blank" rel="noopener noreferrer">MetaHub / Cinemeta</a> · ' +
       'Серии и расписание <a href="https://www.tvmaze.com/api" target="_blank" rel="noopener noreferrer">TVmaze</a></p></div>');
   }
 
@@ -1044,7 +1198,7 @@
         return;
       }
       changeStatus(title, item.status ? "" : "watchlist");
-      focusAfterRender('.card-save[data-id="' + id + '"]', "#shelf-title");
+      focusAfterRender('.card-save[data-id="' + id + '"]', ".hero-actions .button");
     },
     hide: () => {
       const hidden = !entry(detailId).hidden;
@@ -1064,10 +1218,38 @@
       navigate("discover", { focus: true });
     },
     "clear-search": () => navigate("catalog", { focus: true }),
-    more: () => {
-      showAll = true;
+    lookup,
+    filters: button => {
+      filtersOpen = !filtersOpen;
+      button.setAttribute("aria-expanded", filtersOpen);
+      button.parentElement.dataset.open = filtersOpen;
+    },
+    "reset-filters": () => {
+      filters = { ...defaultFilters };
+      genre = format = "all";
+      limit = pageSize;
       render();
-      focusAfterRender(".card:nth-child(13) .title-button", "#shelf-title");
+      focusAfterRender('[data-filter="genre"]');
+    },
+    feature: button => {
+      const { direction, slide: index } = button.dataset;
+      slide = direction ? (slide + Number(direction) + features.length) % features.length : Number(index);
+      main.querySelector(".hero").outerHTML = hero();
+      focusAfterRender(direction ? '.hero [data-direction="' + direction + '"]' : '.hero [data-slide="' + slide + '"]');
+    },
+    scroll: button => {
+      const rail = button.closest(".shelf").querySelector(".rail");
+      const direction = Number(button.dataset.direction);
+      const end = rail.scrollWidth - rail.clientWidth;
+      const next = direction > 0 && rail.scrollLeft >= end - 2 ? 0 : direction < 0 && rail.scrollLeft <= 2 ?
+        end : rail.scrollLeft + direction * rail.clientWidth;
+      rail.scrollTo({ left: next, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    },
+    more: () => {
+      const first = limit + 1;
+      limit += pageSize;
+      render();
+      focusAfterRender(".card:nth-child(" + first + ") .title-button");
     }
   };
 
@@ -1091,7 +1273,7 @@
     if (data.format || data.genre) {
       if (data.format) format = data.format;
       if (data.genre) genre = data.genre;
-      showAll = false;
+      limit = pageSize;
       render();
       focusAfterRender(data.format ? '[data-format="' + format + '"]' : '[data-genre="' + genre + '"]');
     } else if (data.tasteGenre || data.seed) {
@@ -1126,7 +1308,10 @@
   });
 
   searchInput.addEventListener("input", () => {
+    cancelLookup();
+    limit = pageSize;
     query = searchInput.value.slice(0, 120);
+    window.scrollTo(0, 0);
     clearTimeout(searchTimer);
     if (view !== "catalog") navigate("catalog", { keepQuery: true });
     else searchTimer = setTimeout(render, 110);
@@ -1153,11 +1338,13 @@
       render();
       if (!modal.open) focusAfterRender('[data-alerts="' + id + '"]');
     }
-    if (event.target.id === "genre-select") {
-      genre = event.target.value || "all";
-      showAll = false;
+    const key = event.target.dataset.filter;
+    if (key) {
+      if (key === "genre") genre = event.target.value;
+      else filters[key] = event.target.value;
+      limit = pageSize;
       render();
-      document.querySelector("#genre-select")?.focus({ preventScroll: true });
+      focusAfterRender('[data-filter="' + key + '"]');
     }
     if (event.target.id === "episode-season") {
       detailSeason = Number(event.target.value);
@@ -1273,11 +1460,18 @@
     }
   });
 
-  document.addEventListener("load", (event) => {
-    if (event.target instanceof HTMLImageElement && event.target.classList.contains("cover-photo")) {
-      event.target.classList.add("is-loaded");
-    }
-  }, true);
+  function loadedPhoto(event) {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement) || !img.classList.contains("cover-photo")) return;
+    if (event.type === "load" && img.naturalWidth >= 100) {
+      img.classList.add("is-loaded");
+    } else if (img.dataset.fallback) {
+      img.src = img.dataset.fallback;
+      delete img.dataset.fallback;
+    } else img.remove();
+  }
+  document.addEventListener("load", loadedPhoto, true);
+  document.addEventListener("error", loadedPhoto, true);
 
   function refreshSchedules() {
     checkReleases();

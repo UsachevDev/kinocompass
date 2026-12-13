@@ -29,8 +29,13 @@
     const type = raw.type === "series" ? "series" : "movie";
     const title = cleanText(raw.title, 120);
     if (!title) return null;
+    const imdb = /^custom-imdb-(tt\d{7,12})$/.exec(raw.id)?.[1];
     return {
       id: raw.id,
+      ...(imdb ? {
+        imdb, kp: boundedInt(raw.kp, 0, 9999999999), minutes: boundedInt(raw.minutes, 0, 9999),
+        score: Number.isFinite(raw.score) && raw.score >= 0 && raw.score <= 10 ? raw.score : 0
+      } : {}),
       title,
       original: cleanText(raw.original, 120),
       year: raw.year ? boundedInt(raw.year, 1870, 2100, 0) : 0,
@@ -152,13 +157,17 @@
       .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   }
 
+  const searchKeys = new WeakMap();
   function search(candidates, query) {
     const normalized = normalize(query);
     if (!normalized) return candidates;
     const words = normalized.split(" ");
     return candidates.map((title) => {
-      const names = [title.title, title.original, title.aliases].map(normalize);
-      const searchable = [...names, title.year || ""].join(" ");
+      if (!searchKeys.has(title)) {
+        const names = [title.title, title.original, title.aliases, title.imdb || ""].map(normalize);
+        searchKeys.set(title, { names, searchable: [...names, title.year || ""].join(" ") });
+      }
+      const { names, searchable } = searchKeys.get(title);
       if (!words.every((word) => searchable.includes(word))) return null;
       const score = names.includes(normalized) ? 2 : Number(names.some((name) => name.startsWith(normalized)));
       return { title, score };
@@ -183,17 +192,25 @@
   }
 
   function recommendations(candidates, library) {
-    const byId = new Map([...titles, ...library.custom].map((title) => [title.id, title]));
+    const custom = new Map(library.custom.map((title) => [title.id, title]));
     const seeds = Object.entries(library.entries).flatMap(([id, entry]) => {
-      const title = byId.get(id);
+      const title = builtIn.get(id) || custom.get(id);
       const weight = entry.rating ? ratingWeight(entry.rating) : entry.hidden ? -0.9 : 0;
       return title && weight ? [{ title, weight }] : [];
     });
 
+    // Imported titles without tone annotations share all taste signals for the same genres.
+    const shared = new Map();
     return candidates.filter((title) => {
       const entry = library.entries[title.id] ?? entryDefaults;
       return !title.custom && !entry.hidden && !entry.status && !entry.rating && !entry.favorite;
     }).map((title) => {
+      const key = !title.tones.length && title.genres.join(",");
+      const prior = title.priority * (seeds.length || library.genres.length ? 0.58 : 2);
+      if (key && shared.has(key)) {
+        const { boost, reason } = shared.get(key);
+        return { title, score: prior + boost, reason };
+      }
       const preferred = title.genres.filter((genre) => library.genres.includes(genre));
       const signals = seeds.map((seed) => ({
         title: seed.title,
@@ -204,8 +221,8 @@
       const positive = positives.slice(0, 4).reduce((sum, signal, index) => sum + signal.strength / (index + 1), 0);
       const negative = signals.filter(({ strength }) => strength < 0).sort((a, b) => a.strength - b.strength)
         .slice(0, 4).reduce((sum, signal, index) => sum + signal.strength / (index + 1), 0);
-      const prior = title.priority * (seeds.length || library.genres.length ? 0.58 : 2);
-      const score = prior + Math.sqrt(preferred.length) * 1.48 + positive * 3.8 + negative * 4.1;
+      const boost = Math.sqrt(preferred.length) * 1.48 + positive * 3.8 + negative * 4.1;
+      const score = prior + boost;
 
       let reason = "";
       if (strongest?.strength >= 0.26 && positive + negative > 0.06) {
@@ -214,6 +231,7 @@
       } else if (preferred.length && score > prior) {
         reason = "Жанр из вашего профиля · " + genres[preferred[0]];
       }
+      if (key) shared.set(key, { boost, reason });
       return { title, score, reason };
     }).sort((a, b) => b.score - a.score || a.title.title.localeCompare(b.title.title, "ru"));
   }

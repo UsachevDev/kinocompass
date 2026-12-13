@@ -178,7 +178,7 @@
   }
 
   function identifierFor(title, customId = "") {
-    const id = title.custom ? customId : posterIds[title.id];
+    const id = title.custom ? customId || title.imdb : title.imdb || posterIds[title.id];
     return idPattern.test(id) ? id : "";
   }
 
@@ -215,5 +215,10 @@
     return unique.length === 1 ? unique[0] : "";
   }
 
-  globalThis.KinoCovers = { artworkFor, identifierFor, imageFor, findPoster };
+  function localPoster(title, customId = "") {
+    if (!Number.isSafeInteger(title.kp) || title.kp <= 0 || (customId && customId !== title.imdb)) return "";
+    return "https://st.kp.yandex.net/images/film_iphone/iphone360_" + title.kp + ".jpg";
+  }
+
+  globalThis.KinoCovers = { artworkFor, identifierFor, imageFor, localPoster, findPoster };
 })();

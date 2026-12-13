@@ -3,19 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#111116">
+  <meta name="theme-color" content="#0d0e12">
   <meta name="description" content="Личный список фильмов и сериалов с подборкой по вашему вкусу.">
   <title>Кинокомпас</title>
-  <link rel="icon" href="./assets/compass.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=7">
-  <link rel="stylesheet" href="./releases.css?v=9">
+  <link rel="icon" href="./assets/compass.svg?v=10" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css?v=10">
+  <link rel="stylesheet" href="./releases.css?v=10">
   <script defer src="./catalog.js"></script>
-  <script defer src="./model.js?v=9"></script>
-  <script defer src="./covers.js?v=5"></script>
+  <script defer src="./library-data.js?v=10"></script>
+  <script defer src="./library.js?v=10"></script>
+  <script defer src="./model.js?v=10"></script>
+  <script defer src="./covers.js?v=10"></script>
   <script defer src="./episode-snapshot.js?v=6"></script>
   <script defer src="./episodes.js?v=7"></script>
   <script defer src="./releases.js?v=7"></script>
-  <script defer src="./app.js?v=9"></script>
+  <script defer src="./app.js?v=10"></script>
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -40,48 +42,34 @@
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 16v4h14v-4"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21v-1a6 6 0 016-6h3a6 6 0 016 6v1"/></symbol>
   </svg>
 
   <a class="skip-link" href="#main">К содержанию</a>
-  <aside class="sidebar" aria-label="Меню">
-    <a class="brand" href="#discover" data-view="discover">
-      <img src="./assets/compass.svg" alt="" width="34" height="34">
-      <span>Кинокомпас</span>
-    </a>
-    <nav class="navigation" aria-label="Разделы">
-      <div class="nav-group">
-        <a class="nav-link" href="#discover" data-view="discover" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-compass"/></svg><span>Подборка</span></a>
-        <a class="nav-link" href="#catalog" data-view="catalog"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><span>Каталог</span></a>
-      </div>
-      <div class="nav-group saved-nav">
-        <p class="nav-label">Моя коллекция</p>
-        <a class="nav-link" href="#watchlist" data-view="watchlist"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg><span>Хочу посмотреть</span><span class="nav-count" data-count="watchlist"></span></a>
-        <a class="nav-link" href="#watching" data-view="watching"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Смотрю</span><span class="nav-count" data-count="watching"></span></a>
-        <a class="nav-link" href="#watched" data-view="watched"><svg class="icon" aria-hidden="true"><use href="#i-seen"/></svg><span>Просмотрено</span><span class="nav-count" data-count="watched"></span></a>
-      </div>
-    </nav>
-    <button class="sidebar-settings" type="button" data-action="settings"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Мои данные</button>
-  </aside>
-
-  <div class="workspace">
-    <header class="topbar">
-      <a class="brand mobile-brand" href="#discover" data-view="discover"><img src="./assets/compass.svg" alt="" width="29" height="29"><span>Кинокомпас</span></a>
+  <header class="masthead">
+    <div class="topbar">
+      <a class="brand" href="#discover" data-view="discover"><img src="./assets/compass.svg?v=10" alt="" width="34" height="34"><span>Кинокомпас</span></a>
+      <nav class="navigation" aria-label="Разделы">
+        <a class="nav-link" href="#discover" data-view="discover"><svg class="icon" aria-hidden="true"><use href="#i-compass"/></svg>Подборка</a>
+        <a class="nav-link" href="#catalog" data-view="catalog"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>Каталог</a>
+        <a class="nav-link" href="#watchlist" data-view="watchlist"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg>Коллекция</a>
+        <a class="nav-link news-link" href="#releases" data-view="releases" aria-label="Премьеры и уведомления"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>Премьеры<b id="unread" hidden></b></a>
+      </nav>
       <form class="search" role="search" id="search-form">
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="search-input" type="search" maxlength="120" autocomplete="off" placeholder="Поиск фильма или сериала" aria-label="Поиск фильма или сериала">
+        <input id="search-input" type="search" maxlength="120" autocomplete="off" placeholder="Фильм или сериал" aria-label="Поиск фильма или сериала">
         <kbd aria-hidden="true">/</kbd>
       </form>
       <div class="header-actions">
-        <a href="#favorites" data-view="favorites" class="button button-outline favorites-link" title="Избранное" aria-label="Избранное"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></a>
-        <a href="#releases" data-view="releases" class="button button-outline news-link" aria-label="Премьеры и уведомления"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>Премьеры</span><b id="unread" hidden></b></a>
-        <button class="button button-outline taste-trigger" type="button" data-action="taste" aria-label="Настроить вкус"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg><span>Настроить вкус</span></button>
-        <button class="button button-outline mobile-data" type="button" data-action="settings" aria-label="Мои данные"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></button>
+        <button class="taste-trigger" type="button" data-action="taste" title="Настроить вкус" aria-label="Настроить вкус"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg></button>
+        <button type="button" data-action="settings" title="Мои данные" aria-label="Мои данные"><svg class="icon" aria-hidden="true"><use href="#i-person"/></svg></button>
       </div>
-    </header>
+    </div>
+  </header>
     <main id="main" class="content" tabindex="-1">
       <noscript>Включите JavaScript в браузере, чтобы открыть Кинокомпас.</noscript>
     </main>
-  </div>
 
   <dialog id="modal" aria-labelledby="modal-title"><div id="modal-content"></div></dialog>
   <input id="import-file" class="visually-hidden" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true">

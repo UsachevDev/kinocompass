@@ -7,26 +7,14 @@
 }
 .page-heading:has(.row-actions) { flex-wrap: wrap; }
 .page-controls { max-width: 100%; }
-.news-link, .favorites-link { position: relative; }
-.favorites-link { padding-inline: 11px; }
-.news-link[aria-current], .favorites-link[aria-current], .fav[aria-pressed=true] {
-  color: var(--accent-text);
-  border-color: #884e50;
-  background: #36252b;
-}
-.fav[aria-pressed=true] .icon, .favorites-link[aria-current] .icon { fill: currentColor; }
+.fav[aria-pressed=true] { color: var(--accent-text); }
+.fav[aria-pressed=true] .icon { fill: currentColor; }
 .news-link b {
-  position: absolute;
-  top: -7px;
-  right: -6px;
-  min-width: 19px;
-  padding: 2px 4px;
-  border-radius: 20px;
-  background: var(--accent);
-  color: var(--accent-dark);
-  font-size: .73rem;
-  font-weight: 800;
+  position: absolute; font-size: .64rem; text-align: center;
+  border-radius: 10px; background: var(--accent); color: var(--accent-dark);
+  min-width: 17px; line-height: 17px; padding-inline: 4px; top: 15%; right: -14px;
 }
+@media (max-width: 870px) { .news-link b { right: calc(50% - 24px); top: 5px; } }
 .premiere-summary, .undo-row {
   justify-content: space-between;
   border-bottom: 1px solid var(--edge);
@@ -98,9 +86,6 @@
 .stat-grid strong { font-size: 1.65rem; display: block; color: var(--accent-text); }
 .stat-genre { font-size: .9rem; padding: 4px 0; }
 @media (max-width: 990px) {
-  .news-link > span { display: none; }
-  .news-link { padding-inline: 11px; }
-  .topbar { gap: 9px; }
   .premiere-row { gap: 12px; padding: 13px; }
 }
 @media (max-width: 880px) {
@@ -110,11 +95,9 @@
   .premiere-info { margin: 2px 0 4px 48px; }
 }
 @media (max-width: 700px) {
-  .header-actions .button { min-width: 36px; min-height: 36px; padding: 7px; }
   .personal-note textarea { font-size: 1rem; }
 }
 @media (max-width: 500px) {
-  .taste-trigger span { display: none; }
   .premiere-info { margin-left: 0; }
   .premiere-info .release { font-size: .78rem; }
   .premiere-row .button { font-size: .77rem; padding: 8px; }
@@ -130,9 +113,6 @@
   .premiere-row .release-relative { display: block; margin-left: 0; }
 }
 @media (max-width: 355px) {
-  .header-actions .button { min-width: 32px; padding: 6px; }
-  .mobile-brand { font-size: .86rem; }
-  .mobile-brand img { width: 23px; height: 23px; }
   .premiere-row { grid-template-columns: minmax(0, 1fr); }
   .premiere-row > :last-child { justify-self: start; }
 }
